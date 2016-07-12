@@ -1,6 +1,7 @@
 ;; https://github.com/tmtxt/.emacs.d/blob/master/config/tmtxt-dired.el
 
 (require 'cl)
+(require 'subr-x)
 
 (defvar dired-openwith-osx/terminal-name "Terminal")
 (defvar dired-openwith-osx/filter-list '("com.apple.system-library"
@@ -86,6 +87,11 @@
     (setq applist (remove-if-not '(lambda (elt) (file-exists-p (cadddr elt)))
                                  applist))
     applist))
+;;data:  (".ui" "com.trolltech.Designer\
+;; " "Designer-qt5" "/usr/local/Cellar/qt5/5.6.1/libexec/Designer-qt5.app") ("conf\
+;; igurator:" "com.apple.configurator.ui" "Apple Configurator 2" "/Applications/Ap\
+;; ple Configurator 2.app") ("com.apple.configurator.certificate" "com.apple.confi\
+;; gurator.ui" "Apple Configurator 2" "/Applications/Apple Configurator 2.app")
 
 (defun dired-openwith-osx/make-possible-list (name)
   (let*
@@ -115,5 +121,13 @@
                (lambda (elt) (equal (car elt) data-mime-type)) dired-openwith/association-list))
       )
      :test #'equal)))
+;;;; data
+;; (dired-openwith/make-possible-list "~/")
+;; (("jp.co.pfu.ScanSnap.SearchablePDFConverter" "SearchablePDFConverter" "/Applic\
+;; ations/ScanSnap/SearchablePDFConverter.app") ("djhan.EdgeView" "EdgeView" "/opt\
+;; /homebrew-cask/Caskroom/edgeview/0.9997/EdgeView.app") ("com.apple.finder" "Fin\
+;; der" "/System/Library/CoreServices/Finder.app") ("djhan.EdgeView" "EdgeView" "/\
+;; Applications/EdgeView.app") ("com.apple.Preview" "Preview" "/Applications/Previ\
+;; ew.app"))
 
 (provide 'dired-openwith-osx)
