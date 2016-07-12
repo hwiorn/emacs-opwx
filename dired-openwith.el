@@ -12,7 +12,7 @@
 
 (require 'dired)
 (require 'dired-openwith-osx)
-;; (require 'dired-openwith-lin)
+(require 'dired-openwith-lin)
 ;; (require 'dired-openwith-win)
 (require 'tabulated-list)
 
@@ -48,9 +48,9 @@
    ((string-equal system-type "gnu/linux")
     (dired-openwith-lin/directory-in-desktop default-directory))))
 
-(defun dired-openwith/default-program-in-desktop ()
+(defun dired-openwith/default-program-in-desktop (fname)
   (interactive)
-  (let ((filename dired-openwith/file))
+  (let ((filename fname)) ;;dired-openwith/file))
     (cond
      ((string-equal system-type "windows-nt")
       (dired-openwith-win/default-program-in-desktop filename))
@@ -161,7 +161,7 @@
 (defun dired-openwith/apps (&optional fname)
   (interactive)
   (let ((buf (get-buffer-create dired-openwith/apps-buffer-name))
-        (filename (or fname (car (dired-get-marked-files))))
+        (filename (or fname (car (dired-get-marked-files)))))
     (switch-to-buffer-other-window buf)
     (with-current-buffer buf
       (fundamental-mode)
@@ -207,7 +207,8 @@
 (define-key dired-mode-map (kbd "e")
   '(lambda ()
      (interactive)
-     (dired-openwith/default-program-in-desktop (car (dired-get-marked-files)))))
+     (dired-openwith/default-program-in-desktop
+      (car (dired-get-marked-files)))))
 
 (defun dired-openwith/debug-item-info ()
   (interactive)
