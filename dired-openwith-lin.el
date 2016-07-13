@@ -1,34 +1,46 @@
 
 (require 'cl)
 
-(defvar dired-openwith-lin/terminal-name "Terminal")
-(defvar dired-openwith-lin/filter-list '("com.apple.system-library"
-                                         "com.apple.coretypes"))
+(defvar dired-openwith-lin/terminal-name "x-terminal-emulator")
+(defvar dired-openwith-lin/filter-list '())
 
 ;; TODO: terminal program
 ;; https://cgit.freedesktop.org/xdg/xdg-utils/tree/scripts/xdg-terminal.in
 (defun dired-openwith-lin/directory-in-terminal (name)
-  (shell-command (format "x-terminal-emulator" ;;TODO: working directory
-                         ;;dired-openwith-lin/terminal-name
-                         (file-name-directory (expand-file-name name)))))
+  (let ((process-connection-type nil))
+    ;; support xterm, gnome-terminal.wrapper problem(x-terminal-emulator)
+    ;; TODO: use opener
+    (call-process-shell-command (format "opener 'cd \"%s\"; %s'"
+                                        (file-name-directory (expand-file-name name))
+                                        dired-openwith-lin/terminal-name))
+    ;;(start-process "" nil dired-openwith-lin/terminal-name
+    ;;              (concat "--working-directory=" (file-name-directory (expand-file-name name))))
+    ))
 
 (defun dired-openwith-lin/directory-in-desktop (name)
-  (shell-command (format "xdg-open '%s'"
-                         (file-name-directory (expand-file-name name)))))
+  (let ((process-connection-type nil))
+    (start-process "" nil "opener"
+                   (format "xdg-open \"%s\""
+                           (file-name-directory (expand-file-name name))))))
 
 (defun dired-openwith-lin/default-program-in-desktop (name)
-  (shell-command (format "xdg-open '%s'"
-                         (expand-file-name name))))
+  (let ((process-connection-type nil))
+    (start-process "" nil "opener"
+                   (format "xdg-open \"%s\""
+                           (expand-file-name name)))))
 
 (defun dired-openwith-lin/possible-programs-in-desktop (name)
-  (shell-command (format "xdg-open '%s'"
-                         (expand-file-name name))))
+  (let ((process-connection-type nil))
+    (start-process "" nil "opener"
+                   (format "xdg-open \"%s\""
+                           (expand-file-name name)))))
 
 ;; https://cgit.freedesktop.org/xdg/xdg-utils/tree/scripts/xdg-open.in
 ;; specific program background
 (defun dired-openwith-lin/specific-program-in-desktop (list-entry name)
-  (let ((path (elt list-entry 2)))
-    (shell-command (format "open -a '%s' '%s'" path name))))
+  (let ((process-connection-type nil)
+        (path (elt list-entry 2)))
+    (start-process "" nil path name)))
 
 (defun dired-openwith-lin/get-applist ()
   (let ((state 'empty)

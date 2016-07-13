@@ -28,25 +28,25 @@
    ((string-equal system-type "darwin") (dired-openwith-osx/make-possible-list filename))
    ((string-equal system-type "gnu/linux") (dired-openwith-lin/make-possible-list filename))))
 
-(defun dired-openwith/directory-in-terminal ()
+(defun dired-openwith/directory-in-terminal (filename)
   (interactive)
   (cond
    ((string-equal system-type "windows-nt")
-    (dired-openwith-win/directory-in-terminal default-directory))
+    (dired-openwith-win/directory-in-terminal filename))
    ((string-equal system-type "darwin")
-    (dired-openwith-osx/directory-in-terminal default-directory))
+    (dired-openwith-osx/directory-in-terminal filename))
    ((string-equal system-type "gnu/linux")
-    (dired-openwith-lin/directory-in-terminal default-directory))))
+    (dired-openwith-lin/directory-in-terminal filename))))
 
-(defun dired-openwith/directory-in-desktop ()
+(defun dired-openwith/directory-in-desktop (filename)
   (interactive)
   (cond
    ((string-equal system-type "windows-nt")
-    (dired-openwith-win/directory-in-desktop default-directory))
+    (dired-openwith-win/directory-in-desktop filename))
    ((string-equal system-type "darwin")
-    (dired-openwith-osx/directory-in-desktop default-directory))
+    (dired-openwith-osx/directory-in-desktop filename))
    ((string-equal system-type "gnu/linux")
-    (dired-openwith-lin/directory-in-desktop default-directory))))
+    (dired-openwith-lin/directory-in-desktop filename))))
 
 (defun dired-openwith/default-program-in-desktop (fname)
   (interactive)
@@ -192,13 +192,13 @@
     (cond
      ((and (equal type "-")
            (equal name dired-openwith/directory-in-desktop-string))
-      (dired-openwith/directory-in-desktop))
+      (dired-openwith/directory-in-desktop fname))
      ((and (equal type "-")
            (equal name dired-openwith/directory-in-terminal-string))
-      (dired-openwith/directory-in-terminal))
+      (dired-openwith/directory-in-terminal fname))
      ((and (equal type "-")
            (equal name dired-openwith/default-program-string))
-      (dired-openwith/default-program-in-desktop))
+      (dired-openwith/default-program-in-desktop fname))
      (t
       (dired-openwith/specific-program-in-desktop item fname))
      )))
@@ -215,4 +215,11 @@
   (let ((item (cadr (assoc (tabulated-list-get-id) tabulated-list-entries))))
     (message "item: %s" item)
   ))
+
+
+;;TODO: autoload
+;; windows, linux different delimiter
+(setenv "PATH" (concat (getenv "PATH") ":" (file-name-directory load-file-name)))
+(setq exec-path (append exec-path (file-name-directory load-file-name)))
+
 (provide 'dired-openwith)

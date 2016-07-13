@@ -1,4 +1,4 @@
-;;cask emacs -Q -L /home/ed/work/emacs-dired-openwith/ --debug-init  --eval "(dired \"~/\")" --eval "(require 'dired-openwith)"
+;;cask exec emacs -Q -L /home/ed/work/emacs-dired-openwith/ --debug-init  --eval "(dired \"~/\")" --eval "(require 'dired-openwith)"
 (source gnu)
 (source melpa)
 
