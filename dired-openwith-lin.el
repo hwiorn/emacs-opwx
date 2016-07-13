@@ -49,10 +49,12 @@
         (name "")
         (path "")
         (xdata ()))
+    (add-to-list 'xdata '("text/plain" "" "Gedit" "gedit"))
     (dolist (xx (split-string (shell-command-to-string "cat ~/.local/share/applications/mimeinfo.cache /usr/share/applications/mimeinfo.cache | sort | uniq") "\n"))
       ;; parsing <mime>=<A.desktop>;<B.desktop>
       ;; read A.desktop -> parsing [Subject], TryExec, Exec
       ;; Exec variables: https://specifications.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html#exec-variables
+      ;; TODO: Debug test
       (cond
        ((string-prefix-p "--------" xx)
         (setq state 'block))
@@ -101,8 +103,9 @@
   (let ((applist (dired-openwith-lin/get-applist)))
     (dolist (item dired-openwith-lin/filter-list)
       (setq applist (remove* item applist :test 'equal :key 'cadr)))
-    (setq applist (remove-if-not '(lambda (elt) (file-exists-p (cadddr elt)))
-                                 applist))
+    ;; .desktop file have no absoulute path.
+    ;; (setq applist (remove-if-not '(lambda (elt) (file-exists-p (cadddr elt)))
+    ;;                              applist))
     applist))
 
 (defun dired-openwith-lin/make-possible-list (name)
@@ -114,9 +117,11 @@
        ;;                     (shell-command-to-string
        ;;                      (format "mdls -name kMDItemContentType \"%s\""
        ;;                              file-name))))
-       (data-mime-type (shell-command-to-string
+       (data-mime-type (replace-regexp-in-string
+                        "\\(.+\\)[\n\r]*" "\\1"
+                        (shell-command-to-string
                          (format "xdg-mime query filetype \"%s\""
-                                 file-name))))
+                                 file-name)))))
     (remove-duplicates
      (append
       (unless (file-directory-p file-name)
