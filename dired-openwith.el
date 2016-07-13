@@ -219,7 +219,7 @@
 
 ;;TODO: autoload
 ;; windows, linux different delimiter
-(setenv "PATH" (concat (getenv "PATH") ":" (file-name-directory load-file-name)))
-(setq exec-path (append exec-path (file-name-directory load-file-name)))
+(setenv "PATH" (concat (getenv "PATH") ":" (concat (file-name-directory load-file-name) "/opener")))
+(setq exec-path (append exec-path (concat (file-name-directory load-file-name) "/opener")))
 
 (provide 'dired-openwith)
