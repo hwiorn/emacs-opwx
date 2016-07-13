@@ -4,6 +4,7 @@
 (defvar dired-openwith-lin/terminal-name "x-terminal-emulator")
 (defvar dired-openwith-lin/filter-list '())
 
+;; TODO: No Opener Executable Found -> start-process
 ;; TODO: terminal program
 ;; https://cgit.freedesktop.org/xdg/xdg-utils/tree/scripts/xdg-terminal.in
 (defun dired-openwith-lin/directory-in-terminal (name)
@@ -48,8 +49,10 @@
         (name "")
         (path "")
         (xdata ()))
-    (dolist (xx (split-string (shell-command-to-string "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister -dump") "\n"))
-      (setq xx (replace-regexp-in-string "^[ \t]+" "" xx))
+    (dolist (xx (split-string (shell-command-to-string "cat ~/.local/share/applications/mimeinfo.cache /usr/share/applications/mimeinfo.cache | sort | uniq") "\n"))
+      ;; parsing <mime>=<A.desktop>;<B.desktop>
+      ;; read A.desktop -> parsing [Subject], TryExec, Exec
+      ;; Exec variables: https://specifications.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html#exec-variables
       (cond
        ((string-prefix-p "--------" xx)
         (setq state 'block))
