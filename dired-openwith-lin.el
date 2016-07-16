@@ -42,68 +42,24 @@
     (start-process "" nil path name)))
 
 (defun dired-openwith-lin/get-applist ()
-  (let ((state 'empty)
-        (bid "")
-        (name "")
-        (path "")
-        (xdata ()))
-    (add-to-list 'xdata '("text/plain" "" "Gedit" "gedit"))
-    (dolist (xx (split-string (shell-command-to-string "cat ~/.local/share/applications/mimeinfo.cache /usr/share/applications/mimeinfo.cache | sort | uniq") "\n"))
-      ;; parsing <mime>=<A.desktop>;<B.desktop>
-      ;; read A.desktop -> parsing [Subject], TryExec, Exec
-      ;; Exec variables: https://specifications.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html#exec-variables
-      ;; TODO: Debug test
-      (cond
-       ((string-prefix-p "--------" xx)
-        (setq state 'block))
-       ((and (eq state 'block)
-             (string-prefix-p "Container" xx))
-        (setq name ""
-              path ""
-              bid "")
-        (setq state 'in-container))
-       ((and (eq state 'block)
-             (string-prefix-p "claim" xx))
-        (setq state 'in-claim))
-       ((and (eq state 'block)
-             (string-prefix-p "type" xx))
-        (setq state 'in-type))
-       ((and (eq state 'in-container)
-             (string-match "identifier:[ \t]+\\([^ \t]+\\)" xx))
-        (setq bid (match-string 1 xx)))
-       ((and (eq state 'in-container)
-             (string-match "name:[ \t]+\\([^ \t].*\\)" xx))
-        (setq name (match-string 1 xx)))
-       ((and (eq state 'in-container)
-             (string-match "path:[ \t]+\\([^ \t].*\\)" xx))
-        (setq path (match-string 1 xx)))
-       ((and (eq state 'in-type)
-             (string-match "uti:[ \t]+\\(.*\\)" xx))
-        (if (string-empty-p name)
-            (setq name (replace-regexp-in-string ".*/\\([^/]+\\)\.app" "\\1" path)))
-        (unless (string-empty-p bid)
-            (add-to-list 'xdata (list (match-string 1 xx) bid name path))))
-       ((and (eq state 'in-claim)
-             (string-match "bindings:[ \t]+\\(.*\\)" xx))
-        (if (string-empty-p name)
-            (setq name (replace-regexp-in-string ".*/\\([^/]+\\)\.app" "\\1" path)))
-        (if (not (string-empty-p bid))
-            (add-to-list 'xdata
-                         (car
-                          (mapcar
-                           (lambda (ext) `(,ext ,bid ,name ,path))
-                           (split-string
-                            (replace-regexp-in-string "[ \t]" "" (match-string 1 xx)) ","))
-                          ))))))
+  (let (xdata ())
+    ;;(add-to-list 'xdata '("text/plain" "" "Gedit" "gedit"))
+    (dolist (xx (split-string (shell-command-to-string "list-desktop.pl") "\n"))
+      ;; mime, name, subname, version, exec
+      (if (string-match "\\(.+\\),\\(.+\\),\\(.*\\),\\(.*\\),\\(.+\\)" xx)
+          (add-to-list 'xdata `(,(match-string 1 xx)
+                                ""
+                                ,(format "%s %s %s"
+                                         (match-string 2 xx)
+                                         (match-string 3 xx)
+                                         (match-string 4 xx))
+                                ,(match-string 5 xx)))))
     xdata))
 
 (defun dired-openwith-lin/initialize ()
   (let ((applist (dired-openwith-lin/get-applist)))
     (dolist (item dired-openwith-lin/filter-list)
       (setq applist (remove* item applist :test 'equal :key 'cadr)))
-    ;; .desktop file have no absoulute path.
-    ;; (setq applist (remove-if-not '(lambda (elt) (file-exists-p (cadddr elt)))
-    ;;                              applist))
     applist))
 
 (defun dired-openwith-lin/make-possible-list (name)
