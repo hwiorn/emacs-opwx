@@ -1,3 +1,4 @@
+;;tt
 ;;HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\ Explorer\FileExts<
 
 ;;HKEY_CURRENT_USER\SOFTWARE\RegisteredApplications
