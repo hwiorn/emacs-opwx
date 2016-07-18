@@ -7,7 +7,7 @@
 (defun dired-openwith-lin/opener (arguments)
   (cond
    ((and (executable-find "perl")
-         (string-empty-p (shell-command-string "perl -MPOSIX -e 1")))
+         (string-empty-p (shell-command-to-string "perl -MPOSIX -e 1")))
     (call-process-shell-command (concat "opener.pl " arguments)))
    (t )) ;;use nohup
   )
@@ -37,16 +37,15 @@
 ;; https://cgit.freedesktop.org/xdg/xdg-utils/tree/scripts/xdg-open.in
 ;; specific program background
 (defun dired-openwith-lin/specific-program-in-desktop (list-entry name)
-  (let ((process-connection-type nil)
-        (path (elt list-entry 2)))
-    (start-process "" nil path name)))
+  (dired-openwith-lin/opener (format "%s %s"
+				     (elt list-entry 2) name)))
 
 (defun dired-openwith-lin/get-applist ()
-  (let (xdata ())
+  (let ((xdata ()))
     ;;(add-to-list 'xdata '("text/plain" "" "Gedit" "gedit"))
     (dolist (xx (split-string (shell-command-to-string "list-desktop.pl") "\n"))
       ;; mime, name, subname, version, exec
-      (if (string-match "\\(.+\\),\\(.+\\),\\(.*\\),\\(.*\\),\\(.+\\)" xx)
+      (if (string-match "\\([^,]+\\),\\([^,]+\\),\\([^,]*\\),\\([^,]*\\),\\([^,]+\\)" xx)
           (add-to-list 'xdata `(,(match-string 1 xx)
                                 ""
                                 ,(format "%s %s %s"

@@ -10,7 +10,7 @@ foreach my $desktop (@desktops) {
 sub print_info {
     my ($name, $subname, $version, $path, @mime) = @_;
     if($name && $path) {
-        @mime = ("x") if(not @mime);
+        @mime = (".*") if(not @mime);
         print "$_,$name,$subname,$version,$path\n" for (@mime);
     }
 }
@@ -26,7 +26,7 @@ sub parse {
             ($subname, $path, @mimes) = ("", "", ());
         }
 
-        $name ? $subname : $name = $1 if(/^Name.*?=(.+)$/);
+        $name ? $subname : $name = $1 if(/^Name=(.+)$/);
         $version = $1 if(/^Version=(.+)$/);
         $path = $1 if(/^Exec=(.+)$/);
         @mimes = split/;/, $1 if(/^MimeType=(.+)$/);
