@@ -730,5 +730,107 @@
                  (recs (cl-remove-if-not (lambda (x) (eq (plist-get x :tier) :recommended)) ranked)))
             (should (> (length recs) 0))))))))
 
+;;; Icon thumbnail & caching tests
+
+(ert-deftest opwx-icon-disk-and-memory-cache ()
+  "Test two-tier icon cache (disk PNG + in-memory cache) and cache clear."
+  (opwx-test-with-temp-dir tmp
+    (let* ((opwx-icon-cache-dir (expand-file-name "icons" tmp))
+           (opwx-icon--image-cache (make-hash-table :test #'equal))
+           (opwx-icon--pending (make-hash-table :test #'equal))
+           (app (opwx-app-create :id "com.apple.Preview" :name "Preview"
+                                 :path "/System/Applications/Preview.app"
+                                 :source :macos))
+           (png-path (opwx-icon-cache-path app)))
+      (should (string-prefix-p opwx-icon-cache-dir png-path))
+      (should (string-suffix-p ".png" png-path))
+      ;; Populate fake cached PNG on disk
+      (make-directory (file-name-directory png-path) t)
+      (with-temp-file png-path (insert "\211PNG\r\n\032\n"))
+      (should (opwx-icon-cached-p app))
+      ;; Verify GUI prefix uses cached image and stores in memory cache
+      (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                ((symbol-function 'image-type-available-p) (lambda (_type) t))
+                ((symbol-function 'create-image)
+                 (lambda (file type &rest props)
+                   (list 'image :file file :type type :props props))))
+        (let ((prefix (opwx-icon-prefix app)))
+          (should (stringp prefix))
+          (should (get-text-property 0 'display prefix))
+          (should (gethash (opwx-app-id app) opwx-icon--image-cache))))
+      ;; Clear cache removes both memory and disk files
+      (opwx-icon-clear-cache)
+      (should-not (opwx-icon-cached-p app))
+      (should (= (hash-table-count opwx-icon--image-cache) 0)))))
+
+(ert-deftest opwx-icon-macos-and-linux-resolution ()
+  "Test macOS .icns bundle lookup and Linux XDG icon theme lookup."
+  (opwx-test-with-temp-dir tmp
+    ;; macOS .app bundle with Contents/Resources/AppIcon.icns
+    (let* ((app-bundle (expand-file-name "Demo.app" tmp))
+           (res-dir (expand-file-name "Contents/Resources" app-bundle))
+           (icns (expand-file-name "AppIcon.icns" res-dir)))
+      (make-directory res-dir t)
+      (with-temp-file icns (insert "icns"))
+      (should (equal (opwx-icon-macos-find-icns app-bundle) icns)))
+    ;; Linux XDG hicolor theme icon lookup
+    (let* ((icon-root (expand-file-name "icons" tmp))
+           (hicolor (expand-file-name "hicolor/48x48/apps" icon-root))
+           (png (expand-file-name "vlc.png" hicolor))
+           (opwx-icon-linux-search-dirs (list icon-root)))
+      (make-directory hicolor t)
+      (with-temp-file png (insert "\211PNG"))
+      (should (equal (opwx-icon-linux-resolve "vlc") png)))))
+
+(ert-deftest opwx-icon-completing-read-affixation ()
+  "Test `opwx-ui-completing-read' exposes `affixation-function' with icon prefix."
+  (let* ((app (opwx-app-create :id "custom:pdf" :name "Zathura"
+                               :command '("zathura") :types '(".pdf") :source :custom))
+         (opwx--apps nil)
+         (opwx--custom-apps (list app))
+         (opwx--defaults nil)
+         (opwx-backend-override :mock)
+         (opwx--backends
+          (list (cons :mock (list :file-types (lambda (_f) '((:ext "pdf")))))))
+         (captured-table nil))
+    (cl-letf (((symbol-function 'opwx-icon-prefix) (lambda (_a &optional _cb) "[IMG] "))
+              ((symbol-function 'completing-read)
+               (lambda (_prompt table &rest _)
+                 (setq captured-table table)
+                 "Zathura")))
+      (opwx-ui-completing-read '("/tmp/doc.pdf"))
+      (let* ((meta (cdr (funcall captured-table "" nil 'metadata)))
+             (affix-fn (cdr (assq 'affixation-function meta)))
+             (affixed (funcall affix-fn '("Zathura"))))
+        (should affix-fn)
+        (should (equal (nth 0 (car affixed)) "Zathura"))
+        (should (equal (nth 1 (car affixed)) "[IMG] "))
+        (should (string-match-p "\\[custom\\]" (nth 2 (car affixed))))))))
+
+(ert-deftest opwx-e2e-macos-live-icon-extraction ()
+  "Live macOS E2E: extract a real .app icon via `sips' into disk PNG cache."
+  (skip-unless (and (eq system-type 'darwin)
+                    (executable-find "sips")
+                    (file-directory-p "/System/Applications/Preview.app")))
+  (opwx-test-with-temp-dir tmp
+    (let* ((opwx-icon-cache-dir (expand-file-name "icons" tmp))
+           (opwx-icon--image-cache (make-hash-table :test #'equal))
+           (opwx-icon--pending (make-hash-table :test #'equal))
+           (app (opwx-app-create :id "com.apple.Preview"
+                                 :name "Preview"
+                                 :path "/System/Applications/Preview.app"
+                                 :source :macos))
+           (done nil))
+      (opwx-icon-ensure-async app (lambda (png) (setq done png)))
+      (let ((deadline (+ (float-time) 10.0)))
+        (while (and (null done) (< (float-time) deadline))
+          (accept-process-output nil 0.05)))
+      (should (and (stringp done) (file-exists-p done)))
+      ;; Verify real PNG magic header
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally done nil 0 4)
+        (should (equal (buffer-string) "\211PNG"))))))
+
 (provide 'opwx-test)
 ;;; opwx-test.el ends here

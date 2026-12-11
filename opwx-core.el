@@ -63,7 +63,8 @@
   (source :custom :type symbol)
   (terminal nil :type boolean)
   (desktop-file nil :type (or null string))
-  (bundle-id nil :type (or null string)))
+  (bundle-id nil :type (or null string))
+  (icon nil :type (or null string)))
 
 (defvar opwx--apps nil
   "List of discovered OS `opwx-app' structs.")
@@ -107,7 +108,8 @@
         :source (opwx-app-source app)
         :terminal (opwx-app-terminal app)
         :desktop-file (opwx-app-desktop-file app)
-        :bundle-id (opwx-app-bundle-id app)))
+        :bundle-id (opwx-app-bundle-id app)
+        :icon (opwx-app-icon app)))
 
 (defun opwx--plist-to-app (plist)
   "Deserialize PLIST into an `opwx-app' struct."
@@ -120,7 +122,8 @@
    :source (or (plist-get plist :source) :custom)
    :terminal (plist-get plist :terminal)
    :desktop-file (plist-get plist :desktop-file)
-   :bundle-id (plist-get plist :bundle-id)))
+   :bundle-id (plist-get plist :bundle-id)
+   :icon (plist-get plist :icon)))
 
 (defun opwx--write-eld (file data)
   "Atomically write Lisp DATA to FILE."

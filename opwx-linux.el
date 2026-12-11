@@ -149,6 +149,7 @@ If no file placeholder appears in ARGV, append FILES at the end."
         (type nil)
         (name nil)
         (exec-str nil)
+        (icon nil)
         (mimes nil)
         (terminal nil)
         (no-display nil)
@@ -169,6 +170,7 @@ If no file placeholder appears in ARGV, append FILES at the end."
                 ("Type" (setq type v))
                 ("Name" (unless name (setq name v)))
                 ("Exec" (setq exec-str v))
+                ("Icon" (unless icon (setq icon v)))
                 ("MimeType"
                  (setq mimes (split-string v ";" t "[ \t]+")))
                 ("Terminal" (setq terminal (equal (downcase v) "true")))
@@ -197,7 +199,8 @@ If no file placeholder appears in ARGV, append FILES at the end."
          :types (or mimes '(".*"))
          :source (if is-flatpak :linux-flatpak :linux-desktop)
          :terminal terminal
-         :desktop-file desktop-base)))))
+         :desktop-file desktop-base
+         :icon icon)))))
 
 (defun opwx-linux-parse-desktop-file (file)
   "Read and parse `.desktop' FILE into an `opwx-app' struct or nil."

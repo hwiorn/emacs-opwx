@@ -9,6 +9,7 @@
 
 - **Universal Target Resolution:** Works outside Dired — automatically targets Dired marked/cursor files, `buffer-file-name`, filename at point, or `default-directory`.
 - **Non-blocking Async Discovery & Persistent Cache:** Loads cached apps immediately from disk (`opwx-cache-file`) and refreshes OS app registries asynchronously in the background so Emacs never freezes.
+- **Application Thumbnail Icons & Two-Tier Caching (`opwx-icon`):** Renders cached app thumbnail icons in both `completing-read` (via `affixation-function`, compatible with Vertico/Marginalia/default) and `*opwx-apps*` (`tabulated-list-mode`). Extracts thumbnails asynchronously with bounded concurrency into `~/.emacs.d/opwx/icons/` PNG cache + in-memory image cache, with automatic text fallback in terminal Emacs (`-nw`).
 - **Dual Candidate Selection UI:**
   - `completing-read` (default, compatible with Vertico / Ivy / Helm) with grouped sections (`Default`, `Recommended`, `Actions`, `All Applications`).
   - Full-featured `*opwx-apps*` `tabulated-list-mode` buffer (`M-x opwx-apps`) with rich context actions (open, set/unset default, add/edit/delete custom & Docker entries, jump to `.desktop`/app path or target directory, copy command/path, filter, async refresh).
@@ -77,6 +78,7 @@ git clone https://github.com/hwiorn/emacs-opwx.git
 | `opwx-open-directory` | Open target directory in OS file manager |
 | `opwx-open-terminal` | Open target directory in external terminal |
 | `opwx-refresh-cache` | Refresh OS application cache asynchronously |
+| `opwx-icon-clear-cache` | Clear in-memory and disk application thumbnail PNG cache |
 | `opwx-mode` | Toggle `find-file` external-open interception |
 | `opwx-find-file-in-emacs` | Visit a file in Emacs bypassing `opwx-mode` |
 | `opwx-tramp-sync-back` | Upload modified local TRAMP mirror(s) back to remote |

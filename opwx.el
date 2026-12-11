@@ -25,6 +25,7 @@
 ;;; Code:
 
 (require 'opwx-core)
+(require 'opwx-icon)
 (require 'opwx-tramp)
 (require 'opwx-backend)
 (require 'opwx-macos)

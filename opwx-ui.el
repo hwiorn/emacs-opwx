@@ -19,6 +19,7 @@
 (require 'subr-x)
 (require 'tabulated-list)
 (require 'opwx-core)
+(require 'opwx-icon)
 (require 'opwx-tramp)
 (require 'opwx-backend)
 
@@ -58,6 +59,9 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
 
 (defvar-local opwx-apps--filter nil
   "Active regexp/substring filter in `*opwx-apps*', or nil.")
+
+(defvar-local opwx-apps--redraw-timer nil
+  "Debounce timer used to repaint `*opwx-apps*' when async icons arrive.")
 
 ;;; Helpers
 
@@ -142,6 +146,19 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
                           (if transform
                               cand
                             (opwx-ui--tier-group (plist-get (gethash cand table) :tier)))))
+                    (affixation-function
+                     . ,(lambda (cands)
+                          (mapcar
+                           (lambda (cand)
+                             (if-let* ((it (gethash cand table))
+                                       (a (plist-get it :app)))
+                                 (list cand
+                                       (opwx-icon-prefix a)
+                                       (format "  [%s] %s"
+                                               (opwx-ui--source-label (opwx-app-source a))
+                                               (opwx-ui--app-display-command a)))
+                               (list cand "" "")))
+                           cands)))
                     (annotation-function
                      . ,(lambda (cand)
                           (when-let* ((it (gethash cand table))
@@ -278,12 +295,29 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
       (user-error "opwx: No application at point"))
     app))
 
+(defun opwx-apps--schedule-redraw (buf)
+  "Schedule a debounced repaint of `*opwx-apps*' BUF after icon extraction."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      (unless (timerp opwx-apps--redraw-timer)
+        (setq opwx-apps--redraw-timer
+              (run-with-idle-timer
+               0.15 nil
+               (lambda (b)
+                 (when (buffer-live-p b)
+                   (with-current-buffer b
+                     (setq opwx-apps--redraw-timer nil)
+                     (opwx-apps--populate))))
+               buf))))))
+
 (defun opwx-apps--populate ()
   "Rebuild `tabulated-list-entries' for the current `*opwx-apps*' buffer."
   (when opwx-apps--targets
-    (let* ((first (car opwx-apps--targets))
+    (let* ((buf (current-buffer))
+           (first (car opwx-apps--targets))
            (ranked (opwx-backend-rank-candidates first))
            (filter opwx-apps--filter)
+           (on-icon (lambda (png) (when png (opwx-apps--schedule-redraw buf))))
            (entries nil))
       (dolist (item ranked)
         (let* ((tier (plist-get item :tier))
@@ -297,7 +331,8 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
                     (string-match-p filter name)
                     (string-match-p filter src)
                     (string-match-p filter cmd))
-            (push (list app (vector mark src name cmd)) entries))))
+            (let ((display-name (concat (opwx-icon-prefix app on-icon) name)))
+              (push (list app (vector mark src display-name cmd)) entries)))))
       (setq tabulated-list-entries (nreverse entries))
       (setq header-line-format (opwx-apps--header-line))
       (tabulated-list-print t))))
