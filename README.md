@@ -15,7 +15,9 @@
 
 ## Features
 
-- **Universal Target Resolution:** Works outside Dired — automatically targets Dired marked/cursor files, `buffer-file-name`, filename at point, or `default-directory`.
+- **Universal Target Resolution & Multi-File Support:** Works outside Dired — automatically targets Dired marked/cursor files, `buffer-file-name`, filename at point, or `default-directory`. Multi-file selections automatically fan out per file for single-file placeholders (`%f`/`%u`/`%1`) and group mixed file types by each file's persistent default.
+- **Emacs-Internal Handlers & Custom Apps (`opwx-custom-apps`):** Open files directly inside Emacs using any major mode (`pdf-view-mode`, `doc-view-mode`, `hexl-mode`), Elisp function (`eww-open-file`), or custom lambda — safely bypassing `opwx-mode` — or add custom external commands/Docker profiles both declaratively in `init.el` and interactively in `*opwx-apps*`.
+- **Built-in Actions:** Includes `[Default Program]`, `[Open in Emacs]`, `[Open Directory in File Manager]`, `[Open Directory in Terminal]`, `[Move to Trash]` (with batch undo via `opwx-trash-undo`), and `[Run Script in Docker]` (`.py`, `.js`, `.ts`, `.rb`, `.sh`, `.go`, `.pl`, `.php`).
 - **Non-blocking Async Discovery & Persistent Cache:** Loads cached apps immediately from disk (`opwx-cache-file`) and refreshes OS app registries asynchronously in the background so Emacs never freezes.
 - **Application Thumbnail Icons & Two-Tier Caching (`opwx-icon`):** Renders cached app thumbnail icons in both `completing-read` (via `affixation-function`, compatible with Vertico/Marginalia/default) and `*opwx-apps*` (`tabulated-list-mode`). Extracts thumbnails asynchronously with bounded concurrency into `~/.emacs.d/opwx/icons/` PNG cache + in-memory image cache, with automatic text fallback in terminal Emacs (`-nw`).
 - **Dual Candidate Selection UI:**
@@ -57,14 +59,40 @@ git clone https://github.com/hwiorn/emacs-opwx.git
 
 ### Custom Apps & Opening Inside Emacs (`opwx-custom-apps`)
 
-You can declaratively add custom external commands or **Emacs-internal handlers** (such as `pdf-view-mode`, `doc-view-mode`, `hexl-mode`, `eww-open-file`, or custom lambdas) so they appear alongside OS apps and can even be set as persistent defaults:
+You can declaratively add custom external commands or **Emacs-internal handlers** (such as `pdf-view-mode`, `doc-view-mode`, `hexl-mode`, `eww-open-file`, or custom lambdas) so they appear alongside OS apps and can even be set as persistent defaults (`d`). Emacs handlers automatically bypass `opwx-mode` so they never loop back into external launchers:
 
 ```elisp
 (setq opwx-custom-apps
-      '((:name "Emacs PDF View" :mode pdf-view-mode :types (".pdf"))
+      '(;; Open inside Emacs with a specific major mode
+        (:name "Emacs PDF View" :mode pdf-view-mode :types (".pdf"))
+        (:name "Emacs DocView"  :mode doc-view-mode :types (".pdf" ".ps"))
         (:name "Emacs Hexl"     :mode hexl-mode     :types (".*"))
+        ;; Open inside Emacs with any Elisp function or lambda taking FILE
         (:name "Emacs EWW"      :fn eww-open-file   :types (".html" ".htm"))
-        (:name "Zathura"        :command ("zathura" "%F") :types (".pdf"))))
+        (:name "Inspect Size"   :fn (lambda (f) (message "%s: %d bytes" f (file-attribute-size (file-attributes f)))) :types (".*"))
+        ;; External CLI / TUI command (set :terminal t to wrap in OS terminal)
+        (:name "Zathura"        :command ("zathura" "%F") :types (".pdf"))
+        (:name "Vim (Terminal)" :command ("vim" "%F") :types (".*") :terminal t)))
+```
+
+Supported plist keys in `opwx-custom-apps`:
+- `:name` (required) — Display name shown in `completing-read` and `*opwx-apps*`
+- `:types` — List of extensions (`.pdf`), MIME types (`application/pdf`), UTIs (`com.adobe.pdf`), or `".*"`
+- `:mode` — Emacs major-mode symbol invoked after visiting the file in Emacs
+- `:fn` — Elisp function symbol or `(lambda (file) ...)` called with each target file
+- `:command` — External command argv list (supports `%f`, `%F`, `%u`, `%U`)
+- `:terminal` — When non-nil, launches `:command` inside the OS external terminal
+- `:path` — Optional filesystem path used by jump-to-app (`j` / `gf`)
+
+You can also add Emacs handlers interactively at any time by pressing **`E`** inside `*opwx-apps*` (persisted to `~/.emacs.d/opwx/config.eld`), or choose the built-in **`[Open in Emacs]`** action.
+
+### Docker Script Runner (`opwx-docker-script-runners`)
+
+Run script files inside ephemeral Docker containers with the host directory auto-mounted to `/work` (`M-x opwx-run-in-docker` or the `[Run Script in Docker]` action). Customize `opwx-docker-script-runners` to add or override language images:
+
+```elisp
+(add-to-list 'opwx-docker-script-runners
+             '("rs" :image "rust:alpine" :command ("rustc")))
 ```
 
 ### Linux: AppImage & Docker Profiles
@@ -130,6 +158,21 @@ You can declaratively add custom external commands or **Emacs-internal handlers*
 | Sync modified TRAMP local mirror(s) back | `S` | `S` |
 | Refresh application cache asynchronously | `g` | `gr` |
 | Quit window | `q` | `q` / `ZQ` |
+
+## Optional Dired Keybindings (`opwx-dired-mode`)
+
+Enable via `(add-hook 'dired-mode-hook #'opwx-dired-mode)`:
+
+| Key | Command |
+|---|---|
+| `E` | `opwx-open-with` |
+| `C-c o o` | `opwx-open` |
+| `C-c o a` | `opwx-apps` |
+| `C-c o d` | `opwx-open-directory` |
+| `C-c o t` | `opwx-open-terminal` |
+| `C-c o x` | `opwx-trash` |
+| `C-c o u` | `opwx-trash-undo` |
+| `C-c o r` | `opwx-run-in-docker` |
 
 ## Testing & Verification
 
