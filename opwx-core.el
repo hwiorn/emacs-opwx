@@ -57,6 +57,23 @@
   :type 'string
   :group 'opwx)
 
+(defcustom opwx-custom-apps nil
+  "Declarative list of custom external commands and Emacs internal handlers.
+Each element is a plist supporting:
+  :id       Optional unique string id
+  :name     Display name (string, required)
+  :types    List of extensions/MIMEs/UTIs (default `(\".*\")')
+  :command  External command argv list, e.g. `(\"zathura\" \"%F\")'
+  :mode     Emacs major mode symbol to invoke inside Emacs, e.g. `pdf-view-mode'
+  :fn       Emacs function symbol or lambda taking FILE, e.g. `eww-open-file'
+  :path     Optional path for jump action
+  :terminal Non-nil to run external command inside an external terminal."
+  :type '(repeat plist)
+  :group 'opwx)
+
+(defvar opwx--inhibit-find-file nil
+  "Dynamically bound to non-nil to bypass `opwx-mode' interception.")
+
 (defcustom opwx-docker-script-runners
   '(("py"   :image "python:3-slim"   :command ("python3"))
     ("js"   :image "node:lts-alpine" :command ("node"))
@@ -285,13 +302,70 @@ When FORCE is non-nil, reload even if already loaded."
         (cl-remove app-id opwx--custom-apps :key #'opwx-app-id :test #'equal))
   (opwx-config-save))
 
+(defun opwx--custom-plist-to-app (plist)
+  "Convert a declarative `opwx-custom-apps' PLIST into an `opwx-app' struct."
+  (let* ((name (or (plist-get plist :name) "Custom"))
+         (mode (plist-get plist :mode))
+         (fn (plist-get plist :fn))
+         (cmd (plist-get plist :command))
+         (is-emacs (or mode fn))
+         (slug (downcase (replace-regexp-in-string "[^a-zA-Z0-9._-]+" "-" name)))
+         (id (or (plist-get plist :id)
+                 (format "%s:%s" (if is-emacs "emacs" "custom") slug)))
+         (command (cond
+                   (mode (list :emacs-mode mode))
+                   (fn (list :emacs-fn fn))
+                   ((stringp cmd) (split-string-and-unquote cmd))
+                   (t cmd))))
+    (opwx-app-create
+     :id id
+     :name name
+     :command command
+     :path (or (plist-get plist :path)
+               (cond (mode (format "Emacs mode: %s" mode))
+                     (fn (format "Emacs fn: %s" (if (symbolp fn) fn "<lambda>")))))
+     :types (or (plist-get plist :types) '(".*"))
+     :source (if is-emacs :emacs :custom)
+     :terminal (and (plist-get plist :terminal) t))))
+
+(defun opwx-app-emacs-p (app)
+  "Return non-nil if `opwx-app' APP opens files inside Emacs itself."
+  (and (opwx-app-p app)
+       (or (eq (opwx-app-source app) :emacs)
+           (memq (car (opwx-app-command app))
+                 '(:builtin-emacs :emacs-mode :emacs-fn)))))
+
+(defun opwx-open-in-emacs (files &optional mode fn)
+  "Open FILES directly inside Emacs, bypassing `opwx-mode'.
+When FN is non-nil, call `(funcall FN file)' for each file.
+Otherwise open with `find-file' and, if MODE is non-nil, activate MODE."
+  (let ((targets (opwx-resolve-targets files))
+        (opwx--inhibit-find-file t))
+    (dolist (f targets)
+      (cond
+       (fn
+        (unless (functionp fn)
+          (user-error "opwx: Emacs handler function `%S' is not callable" fn))
+        (funcall fn f))
+       (t
+        (find-file f)
+        (when mode
+          (unless (fboundp mode)
+            (user-error "opwx: Emacs mode `%S' is not available" mode))
+          (funcall mode)))))))
+
 (defun opwx-all-apps ()
-  "Return merged list of custom apps (taking precedence by id) and discovered apps."
-  (let ((custom-ids (mapcar #'opwx-app-id opwx--custom-apps)))
-    (append opwx--custom-apps
-            (cl-remove-if (lambda (app)
-                            (member (opwx-app-id app) custom-ids))
-                          opwx--apps))))
+  "Return merged list of interactive custom apps, `opwx-custom-apps', and OS apps."
+  (let* ((decl (mapcar #'opwx--custom-plist-to-app opwx-custom-apps))
+         (seen (make-hash-table :test #'equal))
+         (result nil))
+    (dolist (list-src (list opwx--custom-apps decl opwx--apps))
+      (dolist (app list-src)
+        (let ((id (opwx-app-id app)))
+          (unless (and id (gethash id seen))
+            (when id (puthash id t seen))
+            (push app result)))))
+    (nreverse result)))
 
 ;;; Matching
 

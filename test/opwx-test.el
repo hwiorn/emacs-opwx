@@ -307,9 +307,9 @@
               ;; Filter to VLC only
               (opwx-apps-filter "VLC")
               (should (= (length tabulated-list-entries) 1))
-              ;; Clear filter restores all entries (2 apps + 5 builtins = 7)
+              ;; Clear filter restores all entries (2 apps + 6 builtins = 8)
               (opwx-apps-clear-filter)
-              (should (= (length tabulated-list-entries) 7)))
+              (should (= (length tabulated-list-entries) 8)))
           (when (buffer-live-p buf) (kill-buffer buf)))))))
 
 (ert-deftest opwx-mode-find-file-matching-and-toggle ()
@@ -1001,6 +1001,58 @@
     (should (member "/work/hello.py" py-argv))
     (should (member "node:lts-alpine" js-argv))
     (should (member "/work/index.js" js-argv))))
+
+;;; Declarative `opwx-custom-apps' & Emacs internal handler tests
+
+(ert-deftest opwx-custom-apps-declarative-and-emacs-handlers ()
+  "Test `opwx-custom-apps' declarative config and Emacs mode/fn execution."
+  (opwx-test-with-temp-dir tmp
+    (let* ((sample (expand-file-name "sample.bin" tmp))
+           (fn-called nil)
+           (opwx-custom-apps
+            `((:name "Emacs Text Mode" :mode text-mode :types (".bin"))
+              (:name "Emacs Custom Fn" :fn ,(lambda (f) (setq fn-called f)) :types (".bin"))
+              (:name "My CLI" :command ("mycli" "%F") :types (".bin"))))
+           (opwx--apps nil)
+           (opwx--custom-apps nil)
+           (opwx--defaults nil)
+           (opwx-associations '(("\\.bin\\'" ("external" "%F"))))
+           (opwx-mode-use-opwx-defaults nil)
+           (opwx-backend-override :mock)
+           (opwx--backends
+            (list (cons :mock (list :file-types (lambda (_f) '((:ext "bin"))))))))
+      (with-temp-file sample (insert "hello emacs"))
+      ;; Declarative entries appear in `opwx-all-apps'
+      (let ((all (opwx-all-apps)))
+        (should (= (length all) 3))
+        (should (cl-some (lambda (a) (and (eq (opwx-app-source a) :emacs)
+                                          (equal (opwx-app-name a) "Emacs Text Mode")))
+                         all)))
+      ;; Execute :emacs-mode even while `opwx-mode' is enabled (must bypass)
+      (unwind-protect
+          (progn
+            (opwx-mode 1)
+            (let ((mode-app (cl-find "Emacs Text Mode" (opwx-all-apps)
+                                     :key #'opwx-app-name :test #'equal))
+                  (fn-app (cl-find "Emacs Custom Fn" (opwx-all-apps)
+                                   :key #'opwx-app-name :test #'equal))
+                  (builtin-emacs (cl-find "builtin:emacs" (opwx-backend-builtin-apps)
+                                          :key #'opwx-app-id :test #'equal)))
+              (should builtin-emacs)
+              (save-window-excursion
+                (opwx-backend-open-with mode-app (list sample))
+                (should (equal (expand-file-name buffer-file-name) sample))
+                (should (eq major-mode 'text-mode))
+                (kill-buffer (current-buffer)))
+              ;; Execute :emacs-fn
+              (opwx-backend-open-with fn-app (list sample))
+              (should (equal fn-called sample))
+              ;; Execute builtin:emacs
+              (save-window-excursion
+                (opwx-backend-open-with builtin-emacs (list sample))
+                (should (equal (expand-file-name buffer-file-name) sample))
+                (kill-buffer (current-buffer)))))
+        (opwx-mode -1)))))
 
 (provide 'opwx-test)
 ;;; opwx-test.el ends here

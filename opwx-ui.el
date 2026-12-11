@@ -88,6 +88,7 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
     (:linux-flatpak "Flatpak")
     (:linux-appimage "AppImage")
     (:linux-docker "Docker")
+    (:emacs "Emacs")
     (:custom "Custom")
     (:builtin "Action")
     (_ (format "%s" source))))
@@ -182,6 +183,7 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
     (define-key map (kbd "u") #'opwx-apps-unset-default)
     (define-key map (kbd "a") #'opwx-apps-add-custom)
     (define-key map (kbd "A") #'opwx-apps-add-docker)
+    (define-key map (kbd "E") #'opwx-apps-add-emacs)
     (define-key map (kbd "e") #'opwx-apps-edit-at-point)
     (define-key map (kbd "k") #'opwx-apps-delete-at-point)
     (define-key map (kbd "x") #'opwx-apps-delete-at-point)
@@ -254,6 +256,7 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
      "u" #'opwx-apps-unset-default
      "a" #'opwx-apps-add-custom
      "A" #'opwx-apps-add-docker
+     "E" #'opwx-apps-add-emacs
      "e" #'opwx-apps-edit-at-point
      "x" #'opwx-apps-delete-at-point
      "X" #'opwx-apps-delete-at-point
@@ -421,6 +424,36 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
     (when (derived-mode-p 'opwx-apps-mode)
       (opwx-apps--populate))
     (message "opwx: Added custom app `%s'" (opwx-app-name app))))
+
+(defun opwx-apps-add-emacs ()
+  "Interactively add an Emacs internal mode or function handler."
+  (interactive)
+  (let* ((name (string-trim (read-string "Emacs handler name (e.g. Emacs PDF View): ")))
+         (_ (when (string-empty-p name) (user-error "opwx: Name cannot be empty")))
+         (kind (completing-read "Handler kind: " '("major-mode" "function") nil t nil nil "major-mode"))
+         (sym-name (string-trim
+                    (completing-read
+                     (if (equal kind "major-mode")
+                         "Major mode (e.g. pdf-view-mode, doc-view-mode, hexl-mode): "
+                       "Function (e.g. eww-open-file, find-file-literally): ")
+                     obarray #'fboundp nil)))
+         (_ (when (string-empty-p sym-name) (user-error "opwx: Symbol cannot be empty")))
+         (sym (intern sym-name))
+         (types-str (read-string "Supported types (comma-separated, e.g. .pdf or .*): " ".*"))
+         (types (or (split-string types-str "," t "[ \t]+") '(".*")))
+         (cmd (if (equal kind "major-mode") (list :emacs-mode sym) (list :emacs-fn sym)))
+         (app (opwx-app-create
+               :id (format "emacs:%s" (downcase (replace-regexp-in-string
+                                                 "[^a-zA-Z0-9._-]+" "-" name)))
+               :name name
+               :command cmd
+               :path (format "Emacs %s: %s" (if (equal kind "major-mode") "mode" "fn") sym)
+               :types types
+               :source :emacs)))
+    (opwx-config-upsert-custom-app app)
+    (when (derived-mode-p 'opwx-apps-mode)
+      (opwx-apps--populate))
+    (message "opwx: Added Emacs handler `%s'" (opwx-app-name app))))
 
 (defun opwx-apps-add-docker ()
   "Interactively add a Docker application entry."

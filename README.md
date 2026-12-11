@@ -55,6 +55,18 @@ git clone https://github.com/hwiorn/emacs-opwx.git
 (add-hook 'dired-mode-hook #'opwx-dired-mode)
 ```
 
+### Custom Apps & Opening Inside Emacs (`opwx-custom-apps`)
+
+You can declaratively add custom external commands or **Emacs-internal handlers** (such as `pdf-view-mode`, `doc-view-mode`, `hexl-mode`, `eww-open-file`, or custom lambdas) so they appear alongside OS apps and can even be set as persistent defaults:
+
+```elisp
+(setq opwx-custom-apps
+      '((:name "Emacs PDF View" :mode pdf-view-mode :types (".pdf"))
+        (:name "Emacs Hexl"     :mode hexl-mode     :types (".*"))
+        (:name "Emacs EWW"      :fn eww-open-file   :types (".html" ".htm"))
+        (:name "Zathura"        :command ("zathura" "%F") :types (".pdf"))))
+```
+
 ### Linux: AppImage & Docker Profiles
 
 ```elisp
@@ -106,7 +118,7 @@ git clone https://github.com/hwiorn/emacs-opwx.git
 | Set app at point as persistent `opwx` default | `d` | `d` |
 | Set app at point as OS default (async) | `D` | `D` |
 | Unset persistent `opwx` default | `u` | `u` |
-| Add custom app / Docker app | `a` / `A` | `a` / `A` |
+| Add custom app / Docker app / Emacs handler | `a` / `A` / `E` | `a` / `A` / `E` |
 | Edit app entry at point | `e` | `e` |
 | Delete custom app entry at point | `k` / `x` | `x` / `X` |
 | Jump to `.desktop` file or app directory | `j` / `f` | `gf` / `go` |

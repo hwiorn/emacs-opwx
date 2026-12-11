@@ -41,9 +41,6 @@ ACTION can be:
 
 (defvar opwx-mode)
 
-(defvar opwx--inhibit-find-file nil
-  "Dynamically bound to non-nil to bypass `opwx-mode' interception.")
-
 (defun opwx-mode-match-file (file)
   "Return matched action (`opwx-app', argv list, or `:default') for FILE."
   (when (and (stringp file)
@@ -103,15 +100,24 @@ ACTION can be:
         (let* ((file (expand-file-name (car args)))
                (action (and (file-exists-p file)
                             (opwx-mode-match-file file))))
-          (if (and action
-                   (or (not opwx-confirm-invocation)
-                       (y-or-n-p (format "Open %s externally? " (file-name-nondirectory file)))))
-              (progn
-                (opwx--invoke-mode-action action file)
-                (when (buffer-live-p (current-buffer))
-                  (kill-buffer (current-buffer)))
-                (error "Opened %s in external program" (file-name-nondirectory file)))
-            (apply operation args)))
+          (cond
+           ;; Emacs-internal default/handler: let Emacs visit normally, then apply mode/fn
+           ((and action (opwx-app-emacs-p action))
+            (let* ((cmd (opwx-app-command action))
+                   (mode (when (eq (car cmd) :emacs-mode) (cadr cmd)))
+                   (fn (when (eq (car cmd) :emacs-fn) (cadr cmd)))
+                   (res (apply operation args)))
+              (when (or mode fn)
+                (run-at-time 0 nil #'opwx-open-in-emacs (list file) mode fn))
+              res))
+           ((and action
+                 (or (not opwx-confirm-invocation)
+                     (y-or-n-p (format "Open %s externally? " (file-name-nondirectory file)))))
+            (opwx--invoke-mode-action action file)
+            (when (buffer-live-p (current-buffer))
+              (kill-buffer (current-buffer)))
+            (error "Opened %s in external program" (file-name-nondirectory file)))
+           (t (apply operation args))))
       (apply operation args))))
 
 ;;;###autoload

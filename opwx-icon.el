@@ -273,6 +273,7 @@ CALLBACK, if non-nil, is called with the PNG path (or nil if unavailable)."
   "Return compact text fallback glyph for APP when image is unavailable."
   (pcase (opwx-app-source app)
     (:builtin "» ")
+    (:emacs "λ ")
     (:linux-docker "◈ ")
     (:linux-flatpak "▣ ")
     (:linux-appimage "◧ ")
@@ -286,7 +287,7 @@ If not yet cached on disk, schedule async extraction and invoke ON-READY."
              (display-graphic-p)
              (fboundp 'image-type-available-p)
              (image-type-available-p 'png)
-             (not (eq (opwx-app-source app) :builtin)))
+             (not (memq (opwx-app-source app) '(:builtin :emacs))))
     (let* ((id (format "%s:%d" (opwx-icon--key app) opwx-icon-size))
            (cached (gethash id opwx-icon--image-cache)))
       (or cached

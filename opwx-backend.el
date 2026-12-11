@@ -110,6 +110,13 @@ ON-REFRESH, if non-nil, is called if a background refresh finishes."
     :types '(".*")
     :source :builtin)
    (opwx-app-create
+    :id "builtin:emacs"
+    :name "[Open in Emacs]"
+    :command '(:builtin-emacs)
+    :path "Emacs buffer (bypass opwx-mode)"
+    :types '(".*")
+    :source :builtin)
+   (opwx-app-create
     :id "builtin:directory"
     :name "[Open Directory in File Manager]"
     :command '(:builtin-directory)
@@ -196,6 +203,12 @@ Each element is `(:tier TIER :app APP)' where TIER is one of:
     (pcase (car (opwx-app-command app))
       (:builtin-default
        (opwx-backend-open-default targets))
+      (:builtin-emacs
+       (opwx-open-in-emacs targets))
+      (:emacs-mode
+       (opwx-open-in-emacs targets (cadr (opwx-app-command app)) nil))
+      (:emacs-fn
+       (opwx-open-in-emacs targets nil (cadr (opwx-app-command app))))
       (:builtin-directory
        (let ((dir (opwx-target-directory targets)))
          (if (file-remote-p dir)
