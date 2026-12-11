@@ -1,0 +1,442 @@
+;;; opwx-ui.el --- Completing-read and tabulated-list UI for emacs-opwx -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Tim Lee
+
+;; Author: Tim Lee <hwiorn@gmail.com>
+;; Keywords: files, processes, tools
+
+;;; Commentary:
+
+;; Provides both a fast `completing-read' candidate picker (default) and a
+;; full-featured `*opwx-apps*' `tabulated-list-mode' buffer with rich context
+;; actions: open, set/unset opwx default, set OS default, add/edit/delete
+;; custom apps, jump to app path or target directory, copy command/path,
+;; filter, and non-blocking async cache refresh.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'tabulated-list)
+(require 'opwx-core)
+(require 'opwx-tramp)
+(require 'opwx-backend)
+
+(declare-function dired-jump "dired-x")
+(declare-function dired-goto-file "dired")
+(declare-function opwx-linux-docker-profile-to-app "opwx-linux")
+
+(defcustom opwx-ui-style 'completing-read
+  "Default UI style for `opwx-open-with'.
+Either `completing-read' (minibuffer, Vertico/Ivy/Helm compatible) or
+`tabulated-list' (opens `*opwx-apps*' interactive buffer)."
+  :type '(choice (const :tag "Completing-read (minibuffer)" completing-read)
+                 (const :tag "Tabulated list buffer (*opwx-apps*)" tabulated-list))
+  :group 'opwx)
+
+(defconst opwx-apps-buffer-name "*opwx-apps*"
+  "Name of the tabulated-list application selector buffer.")
+
+(defvar-local opwx-apps--targets nil
+  "Target file list associated with the current `*opwx-apps*' buffer.")
+
+(defvar-local opwx-apps--filter nil
+  "Active regexp/substring filter in `*opwx-apps*', or nil.")
+
+;;; Helpers
+
+(defun opwx-ui--tier-mark (tier)
+  "Return single-char marker string for candidate TIER."
+  (pcase tier
+    (:default "D")
+    (:recommended "*")
+    (:builtin "-")
+    (_ " ")))
+
+(defun opwx-ui--tier-group (tier)
+  "Return human-readable group title for candidate TIER."
+  (pcase tier
+    (:default "Default")
+    (:recommended "Recommended")
+    (:builtin "Actions")
+    (_ "All Applications")))
+
+(defun opwx-ui--source-label (source)
+  "Return compact display string for `opwx-app' SOURCE keyword."
+  (pcase source
+    (:macos "macos")
+    (:linux-desktop "desktop")
+    (:linux-flatpak "flatpak")
+    (:linux-appimage "appimage")
+    (:linux-docker "docker")
+    (:windows "windows")
+    (:custom "custom")
+    (:builtin "action")
+    (_ (format "%s" source))))
+
+(defun opwx-ui--app-display-command (app)
+  "Return compact display string for APP's path or command."
+  (or (opwx-app-path app)
+      (mapconcat (lambda (x) (if (stringp x) x (format "%S" x)))
+                 (opwx-app-command app) " ")))
+
+(defun opwx-ui--read-type-key (file)
+  "Interactively choose which type key of FILE to bind as default."
+  (let* ((keys (opwx-backend-file-types file))
+         (choices (mapcar (lambda (k)
+                            (cons (format "%s: %s" (substring (symbol-name (car k)) 1) (cadr k)) k))
+                          keys)))
+    (cond
+     ((null choices)
+      (let ((ext (read-string "File extension (without dot, e.g. pdf): ")))
+        (list :ext (downcase (string-remove-prefix "." (string-trim ext))))))
+     ((= (length choices) 1)
+      (cdar choices))
+     (t
+      (let ((picked (completing-read "Bind default for type: " choices nil t nil nil (caar choices))))
+        (cdr (assoc picked choices)))))))
+
+;;; Completing-read UI
+
+(defun opwx-ui-completing-read (files &optional prompt)
+  "Select an `opwx-app' for FILES using `completing-read' with group annotations."
+  (let* ((targets (opwx-resolve-targets files))
+         (first (car targets))
+         (ranked (opwx-backend-rank-candidates first))
+         (table (make-hash-table :test #'equal))
+         (candidates nil))
+    (dolist (item ranked)
+      (let* ((app (plist-get item :app))
+             (base (opwx-app-name app))
+             (label (if (gethash base table)
+                        (format "%s [%s]" base (opwx-ui--source-label (opwx-app-source app)))
+                      base)))
+        (puthash label item table)
+        (push label candidates)))
+    (setq candidates (nreverse candidates))
+    (let* ((completion-table
+            (lambda (str pred action)
+              (if (eq action 'metadata)
+                  `(metadata
+                    (category . opwx-app)
+                    (group-function
+                     . ,(lambda (cand transform)
+                          (if transform
+                              cand
+                            (opwx-ui--tier-group (plist-get (gethash cand table) :tier)))))
+                    (annotation-function
+                     . ,(lambda (cand)
+                          (when-let* ((it (gethash cand table))
+                                      (a (plist-get it :app)))
+                            (format "  [%s] %s"
+                                    (opwx-ui--source-label (opwx-app-source a))
+                                    (opwx-ui--app-display-command a))))))
+                (complete-with-action action candidates str pred))))
+           (picked (completing-read
+                    (or prompt (format "Open %s with: " (file-name-nondirectory first)))
+                    completion-table nil t)))
+      (plist-get (gethash picked table) :app))))
+
+;;; Tabulated-list UI (*opwx-apps*)
+
+(defvar opwx-apps-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map tabulated-list-mode-map)
+    (define-key map (kbd "RET") #'opwx-apps-open-at-point)
+    (define-key map (kbd "o") #'opwx-apps-open-at-point)
+    (define-key map (kbd "d") #'opwx-apps-set-default-at-point)
+    (define-key map (kbd "D") #'opwx-apps-set-os-default-at-point)
+    (define-key map (kbd "u") #'opwx-apps-unset-default)
+    (define-key map (kbd "a") #'opwx-apps-add-custom)
+    (define-key map (kbd "A") #'opwx-apps-add-docker)
+    (define-key map (kbd "e") #'opwx-apps-edit-at-point)
+    (define-key map (kbd "k") #'opwx-apps-delete-at-point)
+    (define-key map (kbd "x") #'opwx-apps-delete-at-point)
+    (define-key map (kbd "j") #'opwx-apps-jump-to-app)
+    (define-key map (kbd "f") #'opwx-apps-jump-to-app)
+    (define-key map (kbd "J") #'opwx-apps-jump-to-target)
+    (define-key map (kbd "w") #'opwx-apps-copy-at-point)
+    (define-key map (kbd "t") #'opwx-apps-open-terminal)
+    (define-key map (kbd "F") #'opwx-apps-open-directory)
+    (define-key map (kbd "/") #'opwx-apps-filter)
+    (define-key map (kbd "c") #'opwx-apps-clear-filter)
+    (define-key map (kbd "S") #'opwx-tramp-sync-back)
+    (define-key map (kbd "g") #'opwx-apps-refresh)
+    (define-key map (kbd "q") #'quit-window)
+    map)
+  "Keymap for `opwx-apps-mode'.")
+
+(define-derived-mode opwx-apps-mode tabulated-list-mode "OPWX-Apps"
+  "Major mode for selecting and managing external applications in `emacs-opwx'.
+
+\\{opwx-apps-mode-map}"
+  (setq tabulated-list-format
+        [("M" 2 nil)
+         ("Source" 10 t)
+         ("App" 28 t)
+         ("Command / Path" 0 nil)])
+  (setq tabulated-list-padding 1)
+  (tabulated-list-init-header))
+
+(defun opwx-apps--app-at-point ()
+  "Return the `opwx-app' struct at point in `*opwx-apps*', or signal error."
+  (let ((app (tabulated-list-get-id)))
+    (unless (opwx-app-p app)
+      (user-error "opwx: No application at point"))
+    app))
+
+(defun opwx-apps--populate ()
+  "Rebuild `tabulated-list-entries' for the current `*opwx-apps*' buffer."
+  (when opwx-apps--targets
+    (let* ((first (car opwx-apps--targets))
+           (ranked (opwx-backend-rank-candidates first))
+           (filter opwx-apps--filter)
+           (entries nil))
+      (dolist (item ranked)
+        (let* ((tier (plist-get item :tier))
+               (app (plist-get item :app))
+               (mark (opwx-ui--tier-mark tier))
+               (src (opwx-ui--source-label (opwx-app-source app)))
+               (name (opwx-app-name app))
+               (cmd (opwx-ui--app-display-command app)))
+          (when (or (null filter)
+                    (string-empty-p filter)
+                    (string-match-p filter name)
+                    (string-match-p filter src)
+                    (string-match-p filter cmd))
+            (push (list app (vector mark src name cmd)) entries))))
+      (setq tabulated-list-entries (nreverse entries))
+      (setq header-line-format
+            (format " opwx%s: %s%s  [RET:open d:default D:OS-default a:add e:edit j:jump S:sync /:filter g:refresh]"
+                    (if (opwx-tramp-remote-p opwx-apps--targets) " [TRAMP]" "")
+                    (if (> (length opwx-apps--targets) 1)
+                        (format "%d files (%s...)"
+                                (length opwx-apps--targets)
+                                (file-name-nondirectory first))
+                      (file-name-nondirectory first))
+                    (if (and filter (not (string-empty-p filter)))
+                        (format " (filter: %s)" filter)
+                      "")))
+      (tabulated-list-print t))))
+
+(defun opwx-apps-show (files)
+  "Display `*opwx-apps*' buffer for FILES and return the buffer."
+  (let ((targets (opwx-resolve-targets files))
+        (buf (get-buffer-create opwx-apps-buffer-name)))
+    (opwx-backend-ensure-ready
+     (lambda (_apps)
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (opwx-apps--populate)))))
+    (with-current-buffer buf
+      (opwx-apps-mode)
+      (setq opwx-apps--targets targets
+            opwx-apps--filter nil)
+      (opwx-apps--populate))
+    (pop-to-buffer buf)
+    buf))
+
+;;; Context actions inside *opwx-apps*
+
+(defun opwx-apps-open-at-point ()
+  "Open target files using the application at point."
+  (interactive)
+  (let ((app (opwx-apps--app-at-point))
+        (targets opwx-apps--targets))
+    (opwx-backend-open-with app targets)
+    (message "opwx: Launched %s" (opwx-app-name app))))
+
+(defun opwx-apps-set-default-at-point ()
+  "Set the application at point as the persistent `opwx' default for target type."
+  (interactive)
+  (let ((app (opwx-apps--app-at-point)))
+    (when (eq (opwx-app-source app) :builtin)
+      (user-error "opwx: Built-in actions cannot be set as a file-type default"))
+    (let ((type-key (opwx-ui--read-type-key (car opwx-apps--targets))))
+      (opwx-config-set-default type-key app)
+      (opwx-apps--populate)
+      (message "opwx: Default for %S set to %s" type-key (opwx-app-name app)))))
+
+(defun opwx-apps-set-os-default-at-point ()
+  "Set the application at point as the OS default handler asynchronously."
+  (interactive)
+  (let ((app (opwx-apps--app-at-point)))
+    (when (eq (opwx-app-source app) :builtin)
+      (user-error "opwx: Built-in actions cannot be set as OS default"))
+    (let* ((file (car opwx-apps--targets))
+           (type-keys (opwx-backend-file-types file)))
+      (opwx-backend-call :set-os-default app file type-keys nil))))
+
+(defun opwx-apps-unset-default ()
+  "Remove the persistent `opwx' default for the target file type."
+  (interactive)
+  (let ((type-key (opwx-ui--read-type-key (car opwx-apps--targets))))
+    (opwx-config-unset-default type-key)
+    (opwx-apps--populate)
+    (message "opwx: Removed default for %S" type-key)))
+
+(defun opwx-apps-add-custom ()
+  "Interactively add a new custom application entry."
+  (interactive)
+  (let* ((name (read-string "App name: "))
+         (cmd-str (read-string "Command (e.g. zathura %F or /path/to/app): "))
+         (types-str (read-string "Supported types (comma-separated, e.g. .pdf,application/pdf or .*): " ".*"))
+         (path (read-string "App path (optional, for jump): " ""))
+         (terminal (y-or-n-p "Run inside external terminal? "))
+         (argv (split-string-and-unquote cmd-str))
+         (types (split-string types-str "," t "[ \t]+"))
+         (app (opwx-app-create
+               :name (string-trim name)
+               :command argv
+               :path (unless (string-empty-p (string-trim path)) (string-trim path))
+               :types (or types '(".*"))
+               :source :custom
+               :terminal terminal)))
+    (opwx-config-upsert-custom-app app)
+    (when (derived-mode-p 'opwx-apps-mode)
+      (opwx-apps--populate))
+    (message "opwx: Added custom app `%s'" (opwx-app-name app))))
+
+(defun opwx-apps-add-docker ()
+  "Interactively add a Docker application entry."
+  (interactive)
+  (let* ((name (read-string "Docker app display name: "))
+         (image (read-string "Docker image (e.g. linuxserver/libreoffice:latest): "))
+         (mount (read-string "Container mount directory: " "/work"))
+         (types-str (read-string "Supported types (comma-separated, e.g. .docx,.xlsx): " ".*"))
+         (cmd-str (read-string "Inner container command (optional): " ""))
+         (gui (y-or-n-p "Forward X11 DISPLAY for GUI? "))
+         (profile (list :name (string-trim name)
+                        :image (string-trim image)
+                        :mount (string-trim mount)
+                        :types (or (split-string types-str "," t "[ \t]+") '(".*"))
+                        :command (unless (string-empty-p (string-trim cmd-str))
+                                   (split-string-and-unquote cmd-str))
+                        :gui gui))
+         (app (opwx-app-create
+               :id (format "docker:%s" (downcase (replace-regexp-in-string
+                                                  "[^a-zA-Z0-9._-]+" "-" (string-trim name))))
+               :name (string-trim name)
+               :command (list :docker profile)
+               :path (string-trim image)
+               :types (plist-get profile :types)
+               :source :linux-docker)))
+    (opwx-config-upsert-custom-app app)
+    (when (derived-mode-p 'opwx-apps-mode)
+      (opwx-apps--populate))
+    (message "opwx: Added Docker app `%s'" (opwx-app-name app))))
+
+(defun opwx-apps-edit-at-point ()
+  "Edit the application entry at point (saves as custom override)."
+  (interactive)
+  (let ((app (opwx-apps--app-at-point)))
+    (when (eq (opwx-app-source app) :builtin)
+      (user-error "opwx: Built-in actions cannot be edited"))
+    (let* ((name (read-string "App name: " (opwx-app-name app)))
+           (cmd-default (if (eq (car (opwx-app-command app)) :docker)
+                            ""
+                          (combine-and-quote-strings (opwx-app-command app))))
+           (cmd-str (read-string "Command: " cmd-default))
+           (types-str (read-string "Supported types (comma-separated): "
+                                   (mapconcat #'identity (opwx-app-types app) ",")))
+           (path (read-string "Path: " (or (opwx-app-path app) "")))
+           (terminal (y-or-n-p "Run inside external terminal? "))
+           (updated (opwx-app-create
+                     :id (opwx-app-id app)
+                     :name (string-trim name)
+                     :command (if (string-empty-p (string-trim cmd-str))
+                                  (opwx-app-command app)
+                                (split-string-and-unquote cmd-str))
+                     :path (unless (string-empty-p (string-trim path)) (string-trim path))
+                     :types (or (split-string types-str "," t "[ \t]+") '(".*"))
+                     :source (if (eq (opwx-app-source app) :linux-docker) :linux-docker :custom)
+                     :terminal terminal
+                     :desktop-file (opwx-app-desktop-file app)
+                     :bundle-id (opwx-app-bundle-id app))))
+      (opwx-config-upsert-custom-app updated)
+      (opwx-apps--populate)
+      (message "opwx: Updated `%s'" (opwx-app-name updated)))))
+
+(defun opwx-apps-delete-at-point ()
+  "Delete the custom application entry at point."
+  (interactive)
+  (let ((app (opwx-apps--app-at-point)))
+    (unless (cl-find (opwx-app-id app) opwx--custom-apps
+                     :key #'opwx-app-id :test #'equal)
+      (user-error "opwx: Only custom/edited entries can be deleted"))
+    (when (yes-or-no-p (format "Delete custom entry `%s'? " (opwx-app-name app)))
+      (opwx-config-delete-custom-app (opwx-app-id app))
+      (opwx-apps--populate)
+      (message "opwx: Deleted `%s'" (opwx-app-name app)))))
+
+(defun opwx-apps-jump-to-app ()
+  "Jump to the app's `.desktop' file or parent directory in Dired."
+  (interactive)
+  (let* ((app (opwx-apps--app-at-point))
+         (path (or (opwx-app-path app)
+                   (let ((exe (car (opwx-app-command app))))
+                     (and (stringp exe) (executable-find exe))))))
+    (cond
+     ((and path (file-regular-p path) (string-suffix-p ".desktop" path t))
+      (find-file path))
+     ((and path (file-exists-p path))
+      (let ((dir (file-name-directory (directory-file-name path))))
+        (dired dir)
+        (when (fboundp 'dired-goto-file)
+          (dired-goto-file (directory-file-name path)))))
+     (t
+      (user-error "opwx: No local filesystem path for `%s'" (opwx-app-name app))))))
+
+(defun opwx-apps-jump-to-target ()
+  "Jump to the target file's directory in Dired."
+  (interactive)
+  (let* ((first (car opwx-apps--targets))
+         (dir (opwx-target-directory opwx-apps--targets)))
+    (dired dir)
+    (when (and first (file-exists-p first) (fboundp 'dired-goto-file))
+      (dired-goto-file first))))
+
+(defun opwx-apps-copy-at-point ()
+  "Copy the application's path or command to the kill ring."
+  (interactive)
+  (let* ((app (opwx-apps--app-at-point))
+         (text (opwx-ui--app-display-command app)))
+    (kill-new text)
+    (message "opwx: Copied `%s'" text)))
+
+(defun opwx-apps-open-terminal ()
+  "Open the target directory in an external terminal."
+  (interactive)
+  (opwx-backend-call :open-terminal (opwx-target-directory opwx-apps--targets)))
+
+(defun opwx-apps-open-directory ()
+  "Open the target directory in the OS file manager."
+  (interactive)
+  (opwx-backend-call :open-directory (opwx-target-directory opwx-apps--targets)))
+
+(defun opwx-apps-filter (pattern)
+  "Filter displayed applications in `*opwx-apps*' by regexp PATTERN."
+  (interactive (list (read-string "Filter apps (regexp): " opwx-apps--filter)))
+  (setq opwx-apps--filter (if (string-empty-p pattern) nil pattern))
+  (opwx-apps--populate))
+
+(defun opwx-apps-clear-filter ()
+  "Clear active filter in `*opwx-apps*'."
+  (interactive)
+  (setq opwx-apps--filter nil)
+  (opwx-apps--populate))
+
+(defun opwx-apps-refresh ()
+  "Refresh OS application cache asynchronously and update `*opwx-apps*'."
+  (interactive)
+  (let ((buf (current-buffer)))
+    (message "opwx: Refreshing applications in background...")
+    (opwx-backend-refresh-async
+     (lambda (apps)
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (opwx-apps--populate)))
+       (message "opwx: Refreshed %d applications" (length apps))))))
+
+(provide 'opwx-ui)
+;;; opwx-ui.el ends here

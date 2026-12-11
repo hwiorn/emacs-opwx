@@ -1,0 +1,409 @@
+;;; opwx-test.el --- ERT tests for emacs-opwx -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Tim Lee
+;; Author: Tim Lee <hwiorn@gmail.com>
+
+;;; Commentary:
+;; Unit and integration tests for emacs-opwx.
+
+;;; Code:
+
+(require 'test-helper)
+(require 'opwx)
+
+(ert-deftest opwx-core-app-struct-and-matching ()
+  "Test `opwx-app' struct creation and type matching."
+  (let ((pdf-app (opwx-app-create
+                  :id "org.gnome.Evince"
+                  :name "Evince"
+                  :command '("evince" "%U")
+                  :path "/usr/share/applications/org.gnome.Evince.desktop"
+                  :types '("application/pdf" ".pdf")
+                  :source :linux-desktop))
+        (any-app (opwx-app-create
+                  :id "custom:vim"
+                  :name "Vim"
+                  :command '("vim")
+                  :types '(".*")
+                  :source :custom)))
+    (should (equal (opwx-app-id pdf-app) "org.gnome.Evince"))
+    (should (opwx-app-matches-p pdf-app '(:ext "pdf")))
+    (should (opwx-app-matches-p pdf-app '(:mime "application/pdf")))
+    (should-not (opwx-app-matches-p pdf-app '(:ext "png")))
+    (should (opwx-app-matches-p any-app '(:ext "png")))))
+
+(ert-deftest opwx-core-cache-and-config-persistence ()
+  "Test saving and reloading persistent cache, defaults, and custom apps."
+  (opwx-test-with-temp-dir tmp
+    (let ((opwx-cache-file (expand-file-name "cache.eld" tmp))
+          (opwx-config-file (expand-file-name "config.eld" tmp))
+          (opwx--apps nil)
+          (opwx--cache-timestamp nil)
+          (opwx--defaults nil)
+          (opwx--custom-apps nil)
+          (app (opwx-app-create
+                :id "com.apple.Preview"
+                :name "Preview"
+                :command '("/System/Applications/Preview.app")
+                :path "/System/Applications/Preview.app"
+                :types '("com.adobe.pdf" "application/pdf")
+                :source :macos
+                :bundle-id "com.apple.Preview"))
+          (custom (opwx-app-create
+                   :id "custom:zathura"
+                   :name "Zathura"
+                   :command '("zathura" "%F")
+                   :path "/usr/bin/zathura"
+                   :types '(".pdf")
+                   :source :custom)))
+      (setq opwx--apps (list app))
+      (opwx-cache-save)
+      (opwx-config-set-default '(:ext "pdf") custom)
+      (opwx-config-upsert-custom-app custom)
+
+      ;; Reset in-memory state and reload from disk
+      (setq opwx--apps nil
+            opwx--cache-timestamp nil
+            opwx--defaults nil
+            opwx--custom-apps nil)
+      (should (opwx-cache-load))
+      (should (= (length opwx--apps) 1))
+      (should (equal (opwx-app-id (car opwx--apps)) "com.apple.Preview"))
+
+      (opwx-config-load)
+      (should (equal (opwx-app-id (opwx-config-get-default '(:ext "pdf")))
+                     "custom:zathura"))
+      (should (= (length opwx--custom-apps) 1))
+
+      ;; Unset default & delete custom app
+      (opwx-config-unset-default '(:ext "pdf"))
+      (should-not (opwx-config-get-default '(:ext "pdf")))
+      (opwx-config-delete-custom-app "custom:zathura")
+      (should (null opwx--custom-apps)))))
+
+(ert-deftest opwx-core-target-resolution-outside-dired ()
+  "Test universal target resolution from regular file buffer and explicit arg."
+  (opwx-test-with-temp-dir tmp
+    (let ((sample (expand-file-name "doc.pdf" tmp)))
+      (with-temp-file sample (insert "hello"))
+      (should (equal (opwx-resolve-targets sample) (list sample)))
+      (with-current-buffer (find-file-noselect sample)
+        (unwind-protect
+            (should (equal (opwx-resolve-targets) (list sample)))
+          (kill-buffer (current-buffer)))))))
+
+(ert-deftest opwx-backend-ranking-and-hybrid-default ()
+  "Test candidate ranking: opwx default first, then recommended, builtin, all."
+  (let* ((pdf-app (opwx-app-create :id "app:pdf" :name "PDF Viewer"
+                                   :command '("pdfv") :types '("application/pdf" ".pdf")
+                                   :source :macos))
+         (other-app (opwx-app-create :id "app:txt" :name "TextEdit"
+                                     :command '("textedit") :types '("text/plain")
+                                     :source :macos))
+         (opwx--apps (list other-app pdf-app))
+         (opwx--custom-apps nil)
+         (opwx--defaults (list (cons '(:ext "pdf") pdf-app)))
+         (opwx-backend-override :mock)
+         (opwx--backends
+          (list (cons :mock
+                      (list :file-types (lambda (_f)
+                                          '((:ext "pdf") (:mime "application/pdf"))))))))
+    (let ((ranked (opwx-backend-rank-candidates "/tmp/report.pdf")))
+      (should (eq (plist-get (car ranked) :tier) :default))
+      (should (equal (opwx-app-id (plist-get (car ranked) :app)) "app:pdf"))
+      (should (cl-some (lambda (item) (eq (plist-get item :tier) :builtin)) ranked))
+      (should (cl-some (lambda (item)
+                         (and (eq (plist-get item :tier) :all)
+                              (equal (opwx-app-id (plist-get item :app)) "app:txt")))
+                       ranked)))))
+
+;;; Backend tests: macOS
+
+(ert-deftest opwx-macos-parse-lsregister-multi-claim ()
+  "Test macOS lsregister parser extracts all claims, UTIs, MIMEs, and extensions."
+  (let* ((sample
+          (concat
+           "--------------------------------------------------------------------------------\n"
+           "bundle id: 123\n"
+           "path:          /System/Applications/Preview.app (0x1)\n"
+           "name:          Preview\n"
+           "identifier:    com.apple.Preview\n"
+           "claim id:      1\n"
+           "bindings:      .pdf, 'PDF ', com.adobe.pdf, application/pdf\n"
+           "claim id:      2\n"
+           "bindings:      .png, public.png, image/png\n"
+           "--------------------------------------------------------------------------------\n"
+           "bundle id: 456\n"
+           "path:          /System/Library/CoreServices/Finder.app\n"
+           "name:          Finder\n"
+           "identifier:    com.apple.coretypes\n"
+           "claim id:      3\n"
+           "bindings:      public.item\n"))
+         (apps (opwx-macos-parse-lsregister sample)))
+    (should (= (length apps) 1))
+    (let ((app (car apps)))
+      (should (equal (opwx-app-name app) "Preview"))
+      (should (equal (opwx-app-bundle-id app) "com.apple.Preview"))
+      (should (equal (opwx-app-path app) "/System/Applications/Preview.app"))
+      (should (member "com.adobe.pdf" (opwx-app-types app)))
+      (should (member "application/pdf" (opwx-app-types app)))
+      (should (member "image/png" (opwx-app-types app)))
+      (should (member ".png" (opwx-app-types app))))))
+
+(ert-deftest opwx-macos-build-open-argv-safe-quoting ()
+  "Test macOS open argv handles spaces and quotes safely without shell."
+  (let ((app (opwx-app-create :id "com.apple.Preview"
+                              :name "Preview"
+                              :path "/System/Applications/Preview.app"
+                              :source :macos)))
+    (should (equal (opwx-macos-build-open-argv app '("/tmp/my 'weird' file.pdf"))
+                   '("open" "-a" "/System/Applications/Preview.app" "--"
+                     "/tmp/my 'weird' file.pdf")))))
+
+;;; Backend tests: Linux (Desktop, Flatpak, AppImage, Docker)
+
+(ert-deftest opwx-linux-parse-desktop-and-flatpak ()
+  "Test pure-Elisp .desktop parsing including Flatpak detection."
+  (let* ((desktop-str
+          (concat
+           "[Desktop Entry]\n"
+           "Type=Application\n"
+           "Name=VLC Media Player\n"
+           "Exec=/usr/bin/flatpak run --branch=stable org.videolan.VLC %U\n"
+           "MimeType=video/mp4;video/x-matroska;audio/mpeg;\n"
+           "Terminal=false\n"))
+         (app (opwx-linux-parse-desktop-string
+               desktop-str
+               "/var/lib/flatpak/exports/share/applications/org.videolan.VLC.desktop")))
+    (should app)
+    (should (equal (opwx-app-name app) "VLC Media Player"))
+    (should (eq (opwx-app-source app) :linux-flatpak))
+    (should (equal (opwx-app-desktop-file app) "org.videolan.VLC.desktop"))
+    (should (member "video/mp4" (opwx-app-types app)))
+    (should (member "audio/mpeg" (opwx-app-types app)))))
+
+(ert-deftest opwx-linux-expand-exec-field-codes ()
+  "Test Freedesktop Exec field code expansion with spaces in file names."
+  (should (equal (opwx-linux-expand-exec
+                  '("vlc" "--started-from-file" "%F")
+                  '("/tmp/a b.mp4" "/tmp/c.mp4")
+                  "VLC" "/usr/share/applications/vlc.desktop")
+                 '("vlc" "--started-from-file" "/tmp/a b.mp4" "/tmp/c.mp4")))
+  (should (equal (opwx-linux-expand-exec
+                  '("evince" "%u")
+                  '("/tmp/my doc.pdf")
+                  "Evince" nil)
+                 '("evince" "file:///tmp/my%20doc.pdf")))
+  (should (equal (opwx-linux-expand-exec
+                  '("mpv" "--force-window")
+                  '("/tmp/movie.mkv")
+                  "mpv" nil)
+                 '("mpv" "--force-window" "/tmp/movie.mkv"))))
+
+(ert-deftest opwx-linux-discover-appimages ()
+  "Test AppImage discovery in configured directories."
+  (opwx-test-with-temp-dir tmp
+    (let ((img (expand-file-name "Obsidian-1.7.AppImage" tmp))
+          (non-exec (expand-file-name "README.txt" tmp)))
+      (with-temp-file img (insert "#!/bin/sh\n"))
+      (set-file-modes img #o755)
+      (with-temp-file non-exec (insert "text"))
+      (let* ((opwx-linux-appimage-directories (list tmp))
+             (apps (opwx-linux-discover-appimages)))
+        (should (= (length apps) 1))
+        (should (eq (opwx-app-source (car apps)) :linux-appimage))
+        (should (equal (opwx-app-name (car apps)) "Obsidian-1.7"))
+        (should (equal (opwx-app-path (car apps)) img))))))
+
+(ert-deftest opwx-linux-docker-argv-builder ()
+  "Test Docker app profile mounts host directory and maps file path."
+  (let* ((profile (opwx-linux-docker-profile-to-app
+                   '(:name "LibreOffice Docker"
+                     :image "linuxserver/libreoffice:latest"
+                     :mount "/workspace"
+                     :types (".docx" ".xlsx")
+                     :extra-args ("--network=none")
+                     :command ("libreoffice"))))
+         (argv (opwx-linux-build-docker-argv profile '("/home/tim/docs/report.docx"))))
+    (should (eq (opwx-app-source profile) :linux-docker))
+    (should (equal (car argv) "docker"))
+    (should (member "run" argv))
+    (should (member "--rm" argv))
+    (should (member "/home/tim/docs:/workspace" argv))
+    (should (member "linuxserver/libreoffice:latest" argv))
+    (should (member "/workspace/report.docx" argv))))
+
+;;; Backend tests: Windows
+
+(ert-deftest opwx-windows-parse-registry-json-and-expand ()
+  "Test Windows JSON discovery parser and command template expansion."
+  (let* ((json-str
+          "[{\"Id\":\"win:SumatraPDF\",\"Name\":\"SumatraPDF\",\"Command\":\"\\\"C:\\\\Program Files\\\\SumatraPDF\\\\SumatraPDF.exe\\\" \\\"%1\\\"\",\"Path\":\"C:\\\\Program Files\\\\SumatraPDF\\\\SumatraPDF.exe\",\"Types\":[\".pdf\",\".epub\"]}]")
+         (apps (opwx-windows-parse-registry-json json-str)))
+    (should (= (length apps) 1))
+    (let ((app (car apps)))
+      (should (equal (opwx-app-name app) "SumatraPDF"))
+      (should (eq (opwx-app-source app) :windows))
+      (should (member ".pdf" (opwx-app-types app)))
+      (should (equal (opwx-windows-expand-command
+                      (opwx-app-command app)
+                      '("C:\\Users\\Tim\\my file.pdf"))
+                     '("C:\\Program Files\\SumatraPDF\\SumatraPDF.exe"
+                       "C:\\Users\\Tim\\my file.pdf"))))))
+
+;;; UI, tabulated-list context actions, opwx-mode, and opwx-dired tests
+
+(ert-deftest opwx-ui-tabulated-list-context-and-filter ()
+  "Test `*opwx-apps*' buffer rendering, filtering, and context keybindings."
+  (opwx-test-with-temp-dir tmp
+    (let* ((sample (expand-file-name "demo.pdf" tmp))
+           (opwx-cache-file (expand-file-name "cache.eld" tmp))
+           (opwx-config-file (expand-file-name "config.eld" tmp))
+           (opwx--config-loaded t)
+           (opwx--cache-timestamp (float-time))
+           (pdf-app (opwx-app-create :id "app:preview" :name "Preview"
+                                     :command '("preview") :path "/Applications/Preview.app"
+                                     :types '(".pdf") :source :macos))
+           (vlc-app (opwx-app-create :id "app:vlc" :name "VLC"
+                                     :command '("vlc") :path "/usr/bin/vlc"
+                                     :types '(".mp4") :source :linux-desktop))
+           (opwx--apps (list pdf-app vlc-app))
+           (opwx--custom-apps nil)
+           (opwx--defaults nil)
+           (opwx-backend-override :mock)
+           (opwx--backends
+            (list (cons :mock
+                        (list :discover-async (lambda (cb) (funcall cb (list pdf-app vlc-app)))
+                              :file-types (lambda (_f) '((:ext "pdf"))))))))
+      (with-temp-file sample (insert "%PDF-1.4"))
+      (let ((buf (opwx-apps-show (list sample))))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (derived-mode-p 'opwx-apps-mode))
+              (should (keymapp opwx-apps-mode-map))
+              (should (eq (lookup-key opwx-apps-mode-map (kbd "e")) #'opwx-apps-edit-at-point))
+              (should (eq (lookup-key opwx-apps-mode-map (kbd "a")) #'opwx-apps-add-custom))
+              (should (eq (lookup-key opwx-apps-mode-map (kbd "j")) #'opwx-apps-jump-to-app))
+              (should (eq (lookup-key opwx-apps-mode-map (kbd "J")) #'opwx-apps-jump-to-target))
+              (should (eq (lookup-key opwx-apps-mode-map (kbd "d")) #'opwx-apps-set-default-at-point))
+              ;; Filter to VLC only
+              (opwx-apps-filter "VLC")
+              (should (= (length tabulated-list-entries) 1))
+              ;; Clear filter restores all entries (2 apps + 3 builtins = 5)
+              (opwx-apps-clear-filter)
+              (should (= (length tabulated-list-entries) 5)))
+          (when (buffer-live-p buf) (kill-buffer buf)))))))
+
+(ert-deftest opwx-mode-find-file-matching-and-toggle ()
+  "Test `opwx-mode' handler registration and association/default matching."
+  (let* ((opwx-associations '(("\\.mp4\\'" ("mpv" "%F"))))
+         (opwx-mode-use-opwx-defaults t)
+         (pdf-app (opwx-app-create :id "custom:zathura" :name "Zathura"
+                                   :command '("zathura" "%F") :types '(".pdf") :source :custom))
+         (opwx--defaults (list (cons '(:ext "pdf") pdf-app)))
+         (opwx--config-loaded t)
+         (opwx-backend-override :mock)
+         (opwx--backends
+          (list (cons :mock (list :file-types (lambda (_f) '((:ext "pdf"))))))))
+    (unwind-protect
+        (progn
+          (opwx-mode 1)
+          (should (rassq 'opwx-file-handler file-name-handler-alist))
+          (should (opwx-mode-match-file "/tmp/video.mp4"))
+          (should (opwx-mode-match-file "/tmp/doc.pdf"))
+          (should-not (opwx-mode-match-file "/tmp/notes.el"))
+          (opwx-mode -1)
+          (should-not (rassq 'opwx-file-handler file-name-handler-alist)))
+      (opwx-mode -1))))
+
+;;; TRAMP remote support & Dired minor mode tests
+
+(ert-deftest opwx-tramp-local-copy-and-sync-back ()
+  "Test TRAMP local-copy mirroring and syncing edits back to remote path."
+  (opwx-test-with-temp-dir tmp
+    (let* ((opwx-tramp-cache-dir (expand-file-name "tramp-cache" tmp))
+           (opwx-tramp-auto-sync nil)
+           (opwx-tramp--sessions nil)
+           (fake-remote (expand-file-name "remote-origin.pdf" tmp))
+           (local-copy nil))
+      (with-temp-file fake-remote (insert "v1-remote-content"))
+      (cl-letf (((symbol-function 'file-remote-p) (lambda (f &rest _) (when (equal f fake-remote) "/ssh:host:"))))
+        (setq local-copy (opwx-tramp-prepare-local-copy fake-remote))
+        (should (file-exists-p local-copy))
+        (should (equal (file-name-nondirectory local-copy) "remote-origin.pdf"))
+        (should (string-prefix-p opwx-tramp-cache-dir local-copy))
+        ;; Simulate external local app modifying the mirrored file
+        (with-temp-file local-copy (insert "v2-edited-locally"))
+        (should (= (opwx-tramp-sync-back fake-remote) 1))
+        (should (equal (with-temp-buffer
+                         (insert-file-contents fake-remote)
+                         (buffer-string))
+                       "v2-edited-locally"))
+        ;; Cleanup removes mirror and session
+        (opwx-tramp-cleanup)
+        (should-not (file-exists-p local-copy))
+        (should (null opwx-tramp--sessions))))))
+
+(ert-deftest opwx-tramp-ssh-terminal-argv ()
+  "Test constructing SSH command argv from a TRAMP remote directory path."
+  (let ((argv (opwx-tramp-ssh-command "/ssh:tim@example.com#2222:/var/www/app/")))
+    (should (equal (car argv) "ssh"))
+    (should (member "-t" argv))
+    (should (member "-p" argv))
+    (should (member "2222" argv))
+    (should (member "tim@example.com" argv))
+    (should (string-match-p "/var/www/app/" (car (last argv))))))
+
+(ert-deftest opwx-tramp-backend-dispatch-local-copy-and-remote-exec ()
+  "Test backend dispatch handles remote files via :local-copy and :remote-exec."
+  (opwx-test-with-temp-dir tmp
+    (let* ((opwx-tramp-cache-dir (expand-file-name "cache" tmp))
+           (opwx-tramp-auto-sync nil)
+           (opwx-tramp--sessions nil)
+           (fake-remote (expand-file-name "diagram.png" tmp))
+           (opened-local nil)
+           (ran-remote nil)
+           (app (opwx-app-create :id "app:img" :name "Viewer"
+                                 :command '("viewer" "%F") :types '(".png")
+                                 :source :custom))
+           (opwx-backend-override :mock)
+           (opwx--backends
+            (list (cons :mock
+                        (list :file-types (lambda (_f) '((:ext "png")))
+                              :open-with-app (lambda (_a fs) (setq opened-local fs)))))))
+      (with-temp-file fake-remote (insert "PNGDATA"))
+      (cl-letf (((symbol-function 'file-remote-p)
+                 (lambda (f &rest _) (when (equal f fake-remote) "/ssh:dev:")))
+                ((symbol-function 'opwx-tramp-open-remote-exec)
+                 (lambda (_a fs) (setq ran-remote fs))))
+        ;; :local-copy downloads and passes local mirror path to backend
+        (let ((opwx-tramp-strategy :local-copy))
+          (opwx-backend-open-with app (list fake-remote))
+          (should (= (length opened-local) 1))
+          (should-not (equal (car opened-local) fake-remote))
+          (should (string-prefix-p opwx-tramp-cache-dir (car opened-local))))
+        ;; :remote-exec delegates to remote execution
+        (let ((opwx-tramp-strategy :remote-exec))
+          (opwx-backend-open-with app (list fake-remote))
+          (should (equal ran-remote (list fake-remote))))
+        (opwx-tramp-cleanup)))))
+
+(ert-deftest opwx-tramp-mode-find-file-toggle ()
+  "Test `opwx-mode-match-file' respects `opwx-tramp-enable-in-find-file'."
+  (let ((opwx-associations '(("\\.pdf\\'" :default)))
+        (opwx-mode-use-opwx-defaults nil))
+    (cl-letf (((symbol-function 'file-remote-p) (lambda (_f &rest _) "/ssh:host:"))
+              ((symbol-function 'file-directory-p) (lambda (_f) nil)))
+      (let ((opwx-tramp-enable-in-find-file t))
+        (should (eq (opwx-mode-match-file "/ssh:host:/tmp/report.pdf") :default)))
+      (let ((opwx-tramp-enable-in-find-file nil))
+        (should-not (opwx-mode-match-file "/ssh:host:/tmp/report.pdf"))))))
+
+(ert-deftest opwx-dired-mode-keymap-isolation ()
+  "Test `opwx-dired-mode' defines bindings locally without polluting global map."
+  (should (eq (lookup-key opwx-dired-mode-map (kbd "E")) #'opwx-open-with))
+  (should (eq (lookup-key opwx-dired-mode-map (kbd "C-c o o")) #'opwx-open))
+  (should (eq (lookup-key opwx-dired-mode-map (kbd "C-c o a")) #'opwx-apps)))
+
+(provide 'opwx-test)
+;;; opwx-test.el ends here
