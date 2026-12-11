@@ -534,5 +534,201 @@
     (should (string-match-p "j:jump" (opwx-apps--header-line)))
     (should (string-match-p "g:refresh" (opwx-apps--header-line)))))
 
+;;; Comprehensive Live & Integration E2E Tests
+
+(ert-deftest opwx-e2e-dired-marked-and-point-with-quotes ()
+  "E2E: Real Dired buffer resolves marked files and quoted filenames at point."
+  (require 'dired)
+  (opwx-test-with-temp-dir tmp
+    (let ((f1 (expand-file-name "alpha.txt" tmp))
+          (f2 (expand-file-name "my 'quoted' file.txt" tmp)))
+      (with-temp-file f1 (insert "1"))
+      (with-temp-file f2 (insert "2"))
+      (let ((dbuf (dired-noselect tmp)))
+        (unwind-protect
+            (with-current-buffer dbuf
+              (opwx-dired-mode 1)
+              (dired-goto-file f2)
+              (should (equal (opwx-resolve-targets) (list f2)))
+              (dired-mark 1)
+              (dired-goto-file f1)
+              (dired-mark 1)
+              (should (equal (sort (opwx-resolve-targets) #'string<)
+                             (sort (list f1 f2) #'string<))))
+          (when (buffer-live-p dbuf) (kill-buffer dbuf)))))))
+
+(ert-deftest opwx-e2e-apps-buffer-context-actions ()
+  "E2E: `*opwx-apps*' copy, open, jump-to-app (.desktop & dir), jump-to-target, delete guard."
+  (require 'dired)
+  (opwx-test-with-temp-dir tmp
+    (let* ((opwx-cache-file (expand-file-name "cache.eld" tmp))
+           (opwx-config-file (expand-file-name "config.eld" tmp))
+           (opwx--config-loaded t)
+           (opwx--cache-timestamp (float-time))
+           (target (expand-file-name "doc.txt" tmp))
+           (desk (expand-file-name "demo.desktop" tmp))
+           (custom-app (opwx-app-create :id "custom:demo" :name "Demo"
+                                        :command (list "/usr/bin/true")
+                                        :path desk :types '(".txt") :source :custom))
+           (os-app (opwx-app-create :id "os:readonly" :name "OSReadOnly"
+                                    :command (list "/usr/bin/true")
+                                    :path target :types '(".txt") :source :macos))
+           (opwx--apps (list os-app))
+           (opwx--custom-apps nil)
+           (opwx--defaults nil)
+           (opwx-backend-override :mock)
+           (opwx--backends
+            (list (cons :mock
+                        (list :discover-async (lambda (cb) (funcall cb (list os-app)))
+                              :file-types (lambda (_f) '((:ext "txt")))
+                              :open-with-app (lambda (a _fs)
+                                               (opwx-launch-detached (opwx-app-command a) tmp)))))))
+      (with-temp-file target (insert "hello"))
+      (with-temp-file desk (insert "[Desktop Entry]\nName=Demo\nExec=true %F\n"))
+      (opwx-config-upsert-custom-app custom-app)
+      (let ((buf (opwx-apps-show (list target))))
+        (unwind-protect
+            (with-current-buffer buf
+              (opwx-apps-filter "Demo")
+              (goto-char (point-min))
+              ;; Copy at point
+              (opwx-apps-copy-at-point)
+              (should (equal (car kill-ring) desk))
+              ;; Real detached launch via /usr/bin/true
+              (opwx-apps-open-at-point)
+              ;; Jump to .desktop opens it for editing
+              (save-window-excursion
+                (opwx-apps-jump-to-app)
+                (should (equal (expand-file-name buffer-file-name) desk))
+                (kill-buffer (current-buffer)))
+              ;; Jump to target directory opens Dired
+              (save-window-excursion
+                (opwx-apps-jump-to-target)
+                (should (derived-mode-p 'dired-mode))
+                (kill-buffer (current-buffer)))
+              ;; Non-custom OS app cannot be deleted
+              (opwx-apps-filter "OSReadOnly")
+              (goto-char (point-min))
+              (should-error (opwx-apps-delete-at-point) :type 'user-error))
+          (when (buffer-live-p buf) (kill-buffer buf)))))))
+
+(ert-deftest opwx-e2e-completing-read-metadata-and-disambiguation ()
+  "E2E: `opwx-ui-completing-read' disambiguates duplicate names and exposes metadata."
+  (let* ((a1 (opwx-app-create :id "custom:dup1" :name "Viewer"
+                              :command '("v1") :types '(".pdf") :source :custom))
+         (a2 (opwx-app-create :id "custom:dup2" :name "Viewer"
+                              :command '("v2") :types '(".pdf") :source :custom))
+         (opwx--apps nil)
+         (opwx--custom-apps (list a1 a2))
+         (opwx--defaults nil)
+         (opwx-backend-override :mock)
+         (opwx--backends
+          (list (cons :mock (list :file-types (lambda (_f) '((:ext "pdf")))))))
+         (captured-table nil))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt table &rest _)
+                 (setq captured-table table)
+                 (let ((all (all-completions "" table)))
+                   (car (last all))))))
+      (let ((picked (opwx-ui-completing-read '("/tmp/x.pdf"))))
+        (should (opwx-app-p picked))
+        (let ((meta (funcall captured-table "" nil 'metadata))
+              (cands (all-completions "" captured-table)))
+          (should (eq (car meta) 'metadata))
+          (should (member "Viewer" cands))
+          (should (cl-some (lambda (c) (string-match-p "Viewer \\[custom" c)) cands)))))))
+
+(ert-deftest opwx-e2e-mode-internal-read-and-bypass ()
+  "E2E: `opwx-mode' never breaks internal `insert-file-contents' and allows bypass."
+  (opwx-test-with-temp-dir tmp
+    (let* ((pdf (expand-file-name "manual.pdf" tmp))
+           (opwx-associations '(("\\.pdf\\'" ("/usr/bin/true"))))
+           (opwx-mode-use-opwx-defaults nil))
+      (with-temp-file pdf (insert "%PDF-1.7-BODY"))
+      (unwind-protect
+          (progn
+            (opwx-mode 1)
+            ;; Internal read (visit = nil) must succeed untouched
+            (should (equal (with-temp-buffer
+                             (insert-file-contents pdf)
+                             (buffer-string))
+                           "%PDF-1.7-BODY"))
+            ;; `opwx-find-file-in-emacs' bypasses interception
+            (let ((buf (save-window-excursion
+                         (opwx-find-file-in-emacs pdf)
+                         (current-buffer))))
+              (unwind-protect
+                  (should (equal (expand-file-name (buffer-file-name buf)) pdf))
+                (when (buffer-live-p buf) (kill-buffer buf)))))
+        (opwx-mode -1)))))
+
+(ert-deftest opwx-e2e-linux-full-discovery-pipeline ()
+  "E2E: Linux discovery combines .desktop (ignoring NoDisplay), Flatpak, AppImage, Docker."
+  (opwx-test-with-temp-dir tmp
+    (let* ((xdg-dir (expand-file-name "applications" tmp))
+           (fp-dir (expand-file-name "flatpak/exports/share/applications" tmp))
+           (ai-dir (expand-file-name "AppImages" tmp)))
+      (make-directory xdg-dir t)
+      (make-directory fp-dir t)
+      (make-directory ai-dir t)
+      (with-temp-file (expand-file-name "okular.desktop" xdg-dir)
+        (insert "[Desktop Entry]\nType=Application\nName=Okular\nExec=okular %U\nMimeType=application/pdf;\n"))
+      (with-temp-file (expand-file-name "hidden.desktop" xdg-dir)
+        (insert "[Desktop Entry]\nType=Application\nName=HiddenApp\nExec=hidden %F\nNoDisplay=true\n"))
+      (with-temp-file (expand-file-name "org.gimp.GIMP.desktop" fp-dir)
+        (insert "[Desktop Entry]\nType=Application\nName=GIMP\nExec=flatpak run org.gimp.GIMP %U\nMimeType=image/png;\n"))
+      (let ((ai (expand-file-name "Krita.AppImage" ai-dir)))
+        (with-temp-file ai (insert "#!/bin/sh\n"))
+        (set-file-modes ai #o755))
+      (let* ((opwx-linux-desktop-directories (list xdg-dir fp-dir))
+             (opwx-linux-appimage-directories (list ai-dir))
+             (opwx-linux-docker-apps '((:name "Pandoc" :image "pandoc/core" :types (".md"))))
+             (result nil))
+        (cl-letf (((symbol-function 'executable-find) (lambda (_cmd) nil)))
+          (opwx-linux-discover-async (lambda (apps) (setq result apps)))
+          (let ((deadline (+ (float-time) 2.0)))
+            (while (and (null result) (< (float-time) deadline))
+              (accept-process-output nil 0.05)))
+          (should (= (length result) 4))
+          (should (cl-some (lambda (a) (eq (opwx-app-source a) :linux-desktop)) result))
+          (should (cl-some (lambda (a) (eq (opwx-app-source a) :linux-flatpak)) result))
+          (should (cl-some (lambda (a) (eq (opwx-app-source a) :linux-appimage)) result))
+          (should (cl-some (lambda (a) (eq (opwx-app-source a) :linux-docker)) result))
+          (should-not (cl-some (lambda (a) (equal (opwx-app-name a) "HiddenApp")) result)))))))
+
+(ert-deftest opwx-e2e-macos-live-pipeline ()
+  "Live macOS E2E: async lsregister -> cache.eld reload -> multi-type ranking."
+  (skip-unless (and (eq system-type 'darwin)
+                    (file-executable-p opwx-macos-lsregister-path)))
+  (opwx-test-with-temp-dir tmp
+    (let ((opwx-cache-file (expand-file-name "cache.eld" tmp))
+          (opwx-config-file (expand-file-name "config.eld" tmp))
+          (opwx--apps nil)
+          (opwx--cache-timestamp nil)
+          (opwx--custom-apps nil)
+          (opwx--defaults nil)
+          (opwx--refresh-in-progress nil)
+          (opwx--refresh-hooks nil)
+          (done nil))
+      (opwx-backend-refresh-async (lambda (apps) (setq done (length apps))))
+      (let ((deadline (+ (float-time) 15.0)))
+        (while (and (null done) (< (float-time) deadline))
+          (accept-process-output nil 0.1)))
+      (should (and (integerp done) (> done 10)))
+      (should (file-exists-p opwx-cache-file))
+      ;; Cold reload from disk
+      (setq opwx--apps nil opwx--cache-timestamp nil)
+      (should (opwx-cache-load))
+      (should (= (length opwx--apps) done))
+      ;; Verify real file types produce recommendations
+      (let ((pdf (expand-file-name "sample.pdf" tmp))
+            (png (expand-file-name "sample.png" tmp)))
+        (with-temp-file pdf (insert "%PDF-1.4\n"))
+        (with-temp-file png (insert "\211PNG\r\n\032\n"))
+        (dolist (f (list (expand-file-name "README.md" opwx-test-root) pdf png))
+          (let* ((ranked (opwx-backend-rank-candidates f))
+                 (recs (cl-remove-if-not (lambda (x) (eq (plist-get x :tier) :recommended)) ranked)))
+            (should (> (length recs) 0))))))))
+
 (provide 'opwx-test)
 ;;; opwx-test.el ends here
