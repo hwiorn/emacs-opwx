@@ -177,7 +177,7 @@ Invoke CALLBACK with the resulting list of `opwx-app' structs."
     (if (and (eq (opwx-app-source app) :custom)
              (opwx-app-command app)
              (not (string-suffix-p ".app" (car (opwx-app-command app)) t)))
-        (append (opwx-app-command app) files)
+        (opwx-expand-command-argv (opwx-app-command app) files)
       (append (list "open" "-a" target "--") files))))
 
 (defun opwx-macos-open-default (files)
@@ -186,7 +186,10 @@ Invoke CALLBACK with the resulting list of `opwx-app' structs."
 
 (defun opwx-macos-open-with-app (app files)
   "Open FILES with APP on macOS asynchronously."
-  (opwx-launch-detached (opwx-macos-build-open-argv app files)))
+  (let ((argv (opwx-macos-build-open-argv app files)))
+    (if (opwx-app-terminal app)
+        (opwx-macos-open-terminal-command argv)
+      (opwx-launch-detached argv))))
 
 (defun opwx-macos-open-directory (dir)
   "Open DIR in macOS Finder."

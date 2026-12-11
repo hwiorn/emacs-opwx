@@ -172,7 +172,9 @@ $out | ConvertTo-Json -Compress -Depth 4"
   (let* ((native-files (mapcar (lambda (f) (convert-standard-filename (expand-file-name f)))
                                files))
          (argv (opwx-windows-expand-command (opwx-app-command app) native-files)))
-    (opwx-launch-detached argv (opwx-target-directory files))))
+    (if (opwx-app-terminal app)
+        (opwx-windows-open-terminal-command argv)
+      (opwx-launch-detached argv (opwx-target-directory files)))))
 
 (defun opwx-windows-open-directory (dir)
   "Open DIR in Windows Explorer."

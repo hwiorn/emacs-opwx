@@ -56,8 +56,11 @@ ACTION can be:
      (when opwx-mode-use-opwx-defaults
        (opwx-config-load)
        (let ((ext-key (opwx-file-extension-key file)))
-         (when ext-key
-           (opwx-config-get-default ext-key)))))))
+         (or (and ext-key (opwx-config-get-default ext-key))
+             (when (cl-some (lambda (pair)
+                              (memq (car (car pair)) '(:mime :uti)))
+                            opwx--defaults)
+               (opwx-config-find-default (opwx-backend-file-types file)))))))))
 
 (defun opwx--invoke-mode-action (action file)
   "Execute matched `opwx-mode' ACTION for FILE asynchronously."

@@ -832,5 +832,51 @@
         (insert-file-contents-literally done nil 0 4)
         (should (equal (buffer-string) "\211PNG"))))))
 
+;;; Audit-driven regression tests (7 functional holes closed)
+
+(ert-deftest opwx-audit-macos-custom-placeholders-and-terminal ()
+  "Regression: macOS custom apps expand %F and honor `terminal=t'."
+  (let* ((app (opwx-app-create :id "custom:mpv" :name "mpv"
+                               :command '("mpv" "--fs" "%F")
+                               :source :custom :terminal t))
+         (term-called nil))
+    (should (equal (opwx-macos-build-open-argv app '("/tmp/a b.mp4"))
+                   '("mpv" "--fs" "/tmp/a b.mp4")))
+    (cl-letf (((symbol-function 'opwx-macos-open-terminal-command)
+               (lambda (argv) (setq term-called argv))))
+      (opwx-macos-open-with-app app '("/tmp/a b.mp4"))
+      (should (equal term-called '("mpv" "--fs" "/tmp/a b.mp4"))))))
+
+(ert-deftest opwx-audit-mode-matches-mime-and-uti-defaults ()
+  "Regression: `opwx-mode-match-file' matches `:mime' and `:uti' persistent defaults."
+  (let* ((app (opwx-app-create :id "custom:pdfv" :name "PDFV"
+                               :command '("pdfv") :source :custom))
+         (opwx-associations nil)
+         (opwx-mode-use-opwx-defaults t)
+         (opwx--config-loaded t)
+         (opwx--defaults (list (cons '(:mime "application/pdf") app)))
+         (opwx-backend-override :mock)
+         (opwx--backends
+          (list (cons :mock (list :file-types (lambda (_f) '((:mime "application/pdf"))))))))
+    (cl-letf (((symbol-function 'file-directory-p) (lambda (_f) nil)))
+      (should (eq (opwx-mode-match-file "/tmp/no-ext-pdf") app)))))
+
+(ert-deftest opwx-audit-upsert-syncs-defaults-and-empty-command-guard ()
+  "Regression: editing custom app updates `opwx--defaults'; empty command errors."
+  (opwx-test-with-temp-dir tmp
+    (let* ((opwx-config-file (expand-file-name "config.eld" tmp))
+           (opwx--defaults nil)
+           (opwx--custom-apps nil)
+           (v1 (opwx-app-create :id "custom:tool" :name "Tool"
+                                :command '("tool-v1") :source :custom))
+           (v2 (opwx-app-create :id "custom:tool" :name "Tool v2"
+                                :command '("tool-v2") :source :custom)))
+      (opwx-config-upsert-custom-app v1)
+      (opwx-config-set-default '(:ext "pdf") v1)
+      (opwx-config-upsert-custom-app v2)
+      (should (equal (opwx-app-command (opwx-config-get-default '(:ext "pdf")))
+                     '("tool-v2")))
+      (should-error (opwx-open-with-command "   " (list tmp)) :type 'user-error))))
+
 (provide 'opwx-test)
 ;;; opwx-test.el ends here

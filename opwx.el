@@ -72,7 +72,8 @@ Uses `opwx-ui-style' (`completing-read' by default, or `tabulated-list')."
   "Open FILES using an arbitrary external COMMAND string."
   (interactive (list (read-shell-command "Open with command: ")))
   (let* ((targets (opwx-resolve-targets files))
-         (argv (split-string-and-unquote command))
+         (argv (split-string-and-unquote (string-trim (or command ""))))
+         (_ (unless argv (user-error "opwx: Command cannot be empty")))
          (app (opwx-app-create
                :id (concat "adhoc:" (car argv))
                :name (car argv)

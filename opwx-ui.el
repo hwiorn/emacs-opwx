@@ -461,18 +461,31 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
                                    (mapconcat #'identity (opwx-app-types app) ",")))
            (path (read-string "Path: " (or (opwx-app-path app) "")))
            (terminal (y-or-n-p "Run inside external terminal? "))
+           (new-path (unless (string-empty-p (string-trim path)) (string-trim path)))
+           (new-types (or (split-string types-str "," t "[ \t]+") '(".*")))
+           (new-command
+            (if (eq (car (opwx-app-command app)) :docker)
+                (let ((prof (copy-sequence (cadr (opwx-app-command app)))))
+                  (setq prof (plist-put prof :name (string-trim name)))
+                  (when new-path (setq prof (plist-put prof :image new-path)))
+                  (setq prof (plist-put prof :types new-types))
+                  (unless (string-empty-p (string-trim cmd-str))
+                    (setq prof (plist-put prof :command (split-string-and-unquote cmd-str))))
+                  (list :docker prof))
+              (if (string-empty-p (string-trim cmd-str))
+                  (opwx-app-command app)
+                (split-string-and-unquote cmd-str))))
            (updated (opwx-app-create
                      :id (opwx-app-id app)
                      :name (string-trim name)
-                     :command (if (string-empty-p (string-trim cmd-str))
-                                  (opwx-app-command app)
-                                (split-string-and-unquote cmd-str))
-                     :path (unless (string-empty-p (string-trim path)) (string-trim path))
-                     :types (or (split-string types-str "," t "[ \t]+") '(".*"))
+                     :command new-command
+                     :path new-path
+                     :types new-types
                      :source (if (eq (opwx-app-source app) :linux-docker) :linux-docker :custom)
                      :terminal terminal
                      :desktop-file (opwx-app-desktop-file app)
-                     :bundle-id (opwx-app-bundle-id app))))
+                     :bundle-id (opwx-app-bundle-id app)
+                     :icon (opwx-app-icon app))))
       (opwx-config-upsert-custom-app updated)
       (opwx-apps--populate)
       (message "opwx: Updated `%s'" (opwx-app-name updated)))))

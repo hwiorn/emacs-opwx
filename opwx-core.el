@@ -231,7 +231,7 @@ When FORCE is non-nil, reload even if already loaded."
   (opwx-config-save))
 
 (defun opwx-config-upsert-custom-app (app)
-  "Insert or replace custom APP by id and save config."
+  "Insert or replace custom APP by id, sync matching defaults, and save config."
   (let ((id (or (opwx-app-id app)
                 (format "custom:%s" (downcase (replace-regexp-in-string
                                                "[^a-zA-Z0-9._-]+" "-"
@@ -240,6 +240,13 @@ When FORCE is non-nil, reload even if already loaded."
     (setq opwx--custom-apps
           (cons app (cl-remove id opwx--custom-apps
                                :key #'opwx-app-id :test #'equal)))
+    ;; Keep any persistent defaults pointing to the same app id in sync
+    (setq opwx--defaults
+          (mapcar (lambda (pair)
+                    (if (equal (opwx-app-id (cdr pair)) id)
+                        (cons (car pair) app)
+                      pair))
+                  opwx--defaults))
     (opwx-config-save)
     app))
 
@@ -390,6 +397,28 @@ when the process finishes.  Optional DEFAULT-DIR sets `default-directory'."
                      name status (length (or output "")))
            (when callback
              (funcall callback status (or output "")))))))))
+
+(defun opwx-expand-command-argv (argv files)
+  "Expand `%f' / `%F' / `%u' / `%U' placeholders in ARGV for FILES.
+If no placeholder appears, append FILES to ARGV."
+  (let ((result nil)
+        (used nil)
+        (first (car files)))
+    (dolist (tok argv)
+      (cond
+       ((member tok '("%f" "%u"))
+        (setq used t)
+        (when first (push first result)))
+       ((member tok '("%F" "%U"))
+        (setq used t)
+        (dolist (f files) (push f result)))
+       ((member tok '("%i" "%c" "%k" "%d" "%D" "%n" "%N" "%v" "%m"))
+        nil)
+       (t (push tok result))))
+    (setq result (nreverse result))
+    (if (or used (null files))
+        result
+      (append result files))))
 
 (defun opwx-launch-detached (command &optional working-dir)
   "Launch external COMMAND (argv list) asynchronously and detached from Emacs.

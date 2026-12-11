@@ -94,6 +94,8 @@
   (interactive)
   (clrhash opwx-icon--image-cache)
   (clrhash opwx-icon--failed)
+  (when (fboundp 'clear-image-cache)
+    (ignore-errors (clear-image-cache t)))
   (when (and opwx-icon-cache-dir (file-directory-p opwx-icon-cache-dir))
     (dolist (f (directory-files opwx-icon-cache-dir t "\\.png\\'" t))
       (ignore-errors (delete-file f))))
@@ -116,7 +118,15 @@
                      "<key>CFBundleIconFile</key>[ \t\r\n]*<string>\\([^<]+\\)</string>"
                      nil t)
                 (setq icon-name (match-string 1))))
-          (error nil)))
+          (error nil))
+        (when (and (null icon-name) (executable-find "plutil"))
+          (let ((out (string-trim
+                      (with-output-to-string
+                        (call-process "plutil" nil standard-output nil
+                                      "-extract" "CFBundleIconFile" "raw" plist)))))
+            (when (and (not (string-empty-p out))
+                       (not (string-match-p "No value at that key" out)))
+              (setq icon-name out)))))
       (or (when (and icon-name (file-directory-p res-dir))
             (let* ((with-ext (if (string-suffix-p ".icns" icon-name t)
                                  icon-name
