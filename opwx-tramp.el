@@ -203,23 +203,41 @@ If REMOTE-FILE is specified, sync only that session; otherwise sync all."
            nil exe args)))
 
 (defun opwx-tramp-ssh-command (remote-dir)
-  "Build an SSH argv list to open an interactive shell in TRAMP REMOTE-DIR.
-Returns nil if REMOTE-DIR is not a valid TRAMP path."
+  "Build a shell argv list for TRAMP REMOTE-DIR (SSH or Docker/Podman).
+Returns nil if REMOTE-DIR uses an unsupported TRAMP method."
   (when (file-remote-p remote-dir)
     (let* ((vec (tramp-dissect-file-name remote-dir))
+           (method (tramp-file-name-method vec))
            (user (tramp-file-name-user vec))
            (host (tramp-file-name-host vec))
            (port (tramp-file-name-port vec))
            (localname (or (tramp-file-name-localname vec) "~"))
-           (dest (if (and user (not (string-empty-p user)))
-                     (format "%s@%s" user host)
-                   host))
            (remote-cmd (format "cd %s && exec ${SHELL:-sh} -l"
-                               (shell-quote-argument localname)))
-           (argv (list "ssh" "-t")))
-      (when (and port (not (string-empty-p port)))
-        (setq argv (append argv (list "-p" port))))
-      (append argv (list dest remote-cmd)))))
+                               (shell-quote-argument localname))))
+      (cond
+       ((member method '("ssh" "sshx" "scp" "scpx" "rsync" "sftp"))
+        (let ((dest (if (and user (not (string-empty-p user)))
+                        (format "%s@%s" user host)
+                      host))
+              (argv (list "ssh" "-t")))
+          (when (and port (not (string-empty-p port)))
+            (setq argv (append argv (list "-p" port))))
+          (append argv (list dest remote-cmd))))
+       ((member method '("docker" "podman"))
+        (list method "exec" "-it" host "sh" "-c" remote-cmd))
+       (t nil)))))
+
+(defcustom opwx-tramp-cleanup-on-exit t
+  "When non-nil, clean up local TRAMP mirror cache when Emacs exits."
+  :type 'boolean
+  :group 'opwx)
+
+(defun opwx-tramp--maybe-cleanup-on-exit ()
+  "Run `opwx-tramp-cleanup' on Emacs exit when `opwx-tramp-cleanup-on-exit' is set."
+  (when opwx-tramp-cleanup-on-exit
+    (opwx-tramp-cleanup)))
+
+(add-hook 'kill-emacs-hook #'opwx-tramp--maybe-cleanup-on-exit)
 
 (provide 'opwx-tramp)
 ;;; opwx-tramp.el ends here

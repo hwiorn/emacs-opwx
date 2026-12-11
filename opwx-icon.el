@@ -214,6 +214,15 @@
                (copy-file src cache-png t)
                (funcall done-fn t))
            (error (funcall done-fn nil))))
+        ((and src (string-suffix-p ".svg" src t) (executable-find "rsvg-convert"))
+         (opwx-run-process-async
+          "icon-rsvg"
+          (list (executable-find "rsvg-convert")
+                "-w" (number-to-string opwx-icon-size)
+                "-h" (number-to-string opwx-icon-size)
+                "-o" cache-png src)
+          (lambda (status _out)
+            (funcall done-fn (and (eql status 0) (file-exists-p cache-png))))))
         ((and src (executable-find "convert"))
          (opwx-run-process-async
           "icon-convert"
@@ -278,7 +287,7 @@ If not yet cached on disk, schedule async extraction and invoke ON-READY."
              (fboundp 'image-type-available-p)
              (image-type-available-p 'png)
              (not (eq (opwx-app-source app) :builtin)))
-    (let* ((id (opwx-icon--key app))
+    (let* ((id (format "%s:%d" (opwx-icon--key app) opwx-icon-size))
            (cached (gethash id opwx-icon--image-cache)))
       (or cached
           (if (opwx-icon-cached-p app)

@@ -101,7 +101,8 @@ ACTION can be:
              ;; `visit' (2nd arg) is non-nil only when visiting via find-file
              (nth 1 args))
         (let* ((file (expand-file-name (car args)))
-               (action (opwx-mode-match-file file)))
+               (action (and (file-exists-p file)
+                            (opwx-mode-match-file file))))
           (if (and action
                    (or (not opwx-confirm-invocation)
                        (y-or-n-p (format "Open %s externally? " (file-name-nondirectory file)))))

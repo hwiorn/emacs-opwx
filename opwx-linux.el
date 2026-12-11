@@ -35,8 +35,9 @@ Examples: \"konsole\", \"gnome-terminal\", \"kitty\", \"alacritty\", \"wezterm\"
     "/usr/local/share/applications"
     "/usr/share/applications"
     "~/.local/share/flatpak/exports/share/applications"
-    "/var/lib/flatpak/exports/share/applications")
-  "Directories scanned for `.desktop' files (including Flatpak exports)."
+    "/var/lib/flatpak/exports/share/applications"
+    "/var/lib/snapd/desktop/applications")
+  "Directories scanned for `.desktop' files (including Flatpak/Snap exports)."
   :type '(repeat directory)
   :group 'opwx)
 
@@ -213,19 +214,30 @@ If no file placeholder appears in ARGV, append FILES at the end."
        (opwx-log "Failed parsing %s: %S" file err)
        nil))))
 
+(defun opwx-linux--effective-desktop-dirs ()
+  "Return deduplicated `.desktop' directories including XDG_DATA_HOME/DIRS."
+  (let ((dirs (copy-sequence opwx-linux-desktop-directories))
+        (xdg-home (getenv "XDG_DATA_HOME"))
+        (xdg-dirs (getenv "XDG_DATA_DIRS")))
+    (when (and xdg-home (not (string-empty-p xdg-home)))
+      (push (expand-file-name "applications" xdg-home) dirs))
+    (when (and xdg-dirs (not (string-empty-p xdg-dirs)))
+      (dolist (d (split-string xdg-dirs path-separator t))
+        (setq dirs (append dirs (list (expand-file-name "applications" d))))))
+    (delete-dups (mapcar #'expand-file-name dirs))))
+
 (defun opwx-linux-discover-desktop-apps ()
   "Discover XDG `.desktop' and Flatpak exported applications in pure Elisp."
   (let ((seen (make-hash-table :test #'equal))
         (apps nil))
-    (dolist (dir opwx-linux-desktop-directories)
-      (let ((expanded (expand-file-name dir)))
-        (when (file-directory-p expanded)
-          (dolist (file (directory-files expanded t "\\.desktop\\'" t))
-            (let ((base (file-name-nondirectory file)))
-              (unless (gethash base seen)
-                (when-let* ((app (opwx-linux-parse-desktop-file file)))
-                  (puthash base t seen)
-                  (push app apps))))))))
+    (dolist (expanded (opwx-linux--effective-desktop-dirs))
+      (when (file-directory-p expanded)
+        (dolist (file (directory-files expanded t "\\.desktop\\'" t))
+          (let ((base (file-name-nondirectory file)))
+            (unless (gethash base seen)
+              (when-let* ((app (opwx-linux-parse-desktop-file file)))
+                (puthash base t seen)
+                (push app apps)))))))
     (nreverse apps)))
 
 ;;; AppImage discovery

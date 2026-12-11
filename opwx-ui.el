@@ -225,11 +225,13 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
           (if (opwx-ui--evil-active-p)
               "[RET:open d:def D:OS-def a:add e:edit x:del gf:jump y:copy f:filter S:sync gr:refresh]"
             "[RET:open d:def D:OS-def a:add e:edit k:del j:jump w:copy /:filter S:sync g:refresh]")))
-    (format " opwx%s: %s%s  %s"
+    (format " opwx%s: %s%s%s  %s"
             (if (and opwx-apps--targets (opwx-tramp-remote-p opwx-apps--targets))
                 " [TRAMP]"
               "")
-            target-label filter-label hints)))
+            target-label filter-label
+            (if opwx--refresh-in-progress " (refreshing...)" "")
+            hints)))
 
 (defun opwx-apps--update-header-line ()
   "Refresh `header-line-format' in `*opwx-apps*' (e.g. after Evil state switch)."
@@ -452,7 +454,8 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
   (let ((app (opwx-apps--app-at-point)))
     (when (eq (opwx-app-source app) :builtin)
       (user-error "opwx: Built-in actions cannot be edited"))
-    (let* ((name (read-string "App name: " (opwx-app-name app)))
+    (let* ((name (string-trim (read-string "App name: " (opwx-app-name app))))
+           (_ (when (string-empty-p name) (user-error "opwx: App name cannot be empty")))
            (cmd-default (if (eq (car (opwx-app-command app)) :docker)
                             ""
                           (combine-and-quote-strings (opwx-app-command app))))

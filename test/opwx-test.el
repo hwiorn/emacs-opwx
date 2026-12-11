@@ -757,7 +757,8 @@
         (let ((prefix (opwx-icon-prefix app)))
           (should (stringp prefix))
           (should (get-text-property 0 'display prefix))
-          (should (gethash (opwx-app-id app) opwx-icon--image-cache))))
+          (should (gethash (format "%s:%d" (opwx-app-id app) opwx-icon-size)
+                           opwx-icon--image-cache))))
       ;; Clear cache removes both memory and disk files
       (opwx-icon-clear-cache)
       (should-not (opwx-icon-cached-p app))
@@ -877,6 +878,30 @@
       (should (equal (opwx-app-command (opwx-config-get-default '(:ext "pdf")))
                      '("tool-v2")))
       (should-error (opwx-open-with-command "   " (list tmp)) :type 'user-error))))
+
+(ert-deftest opwx-audit2-tramp-docker-and-nonexistent-find-file ()
+  "Regression: TRAMP docker/unsupported methods & non-existent find-file bypass."
+  (should (equal (car (opwx-tramp-ssh-command "/docker:mycontainer:/app/")) "docker"))
+  (should (member "exec" (opwx-tramp-ssh-command "/docker:mycontainer:/app/")))
+  (should-not (opwx-tramp-ssh-command "/sudo:root@localhost:/etc/"))
+  (opwx-test-with-temp-dir tmp
+    (let* ((missing-pdf (expand-file-name "brand-new.pdf" tmp))
+           (launched nil)
+           (opwx-associations '(("\\.pdf\\'" ("viewer" "%F"))))
+           (opwx-mode-use-opwx-defaults nil)
+           (opwx-backend-override :mock)
+           (opwx--backends
+            (list (cons :mock (list :open-with-app (lambda (_a fs) (setq launched fs)))))))
+      (unwind-protect
+          (progn
+            (opwx-mode 1)
+            (let ((buf (find-file-noselect missing-pdf)))
+              (unwind-protect
+                  (progn
+                    (should (buffer-live-p buf))
+                    (should-not launched))
+                (kill-buffer buf))))
+        (opwx-mode -1)))))
 
 (provide 'opwx-test)
 ;;; opwx-test.el ends here
