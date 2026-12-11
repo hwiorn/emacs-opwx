@@ -422,14 +422,16 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
 (defun opwx-apps-add-docker ()
   "Interactively add a Docker application entry."
   (interactive)
-  (let* ((name (read-string "Docker app display name: "))
-         (image (read-string "Docker image (e.g. linuxserver/libreoffice:latest): "))
+  (let* ((name (string-trim (read-string "Docker app display name: ")))
+         (image (string-trim (read-string "Docker image (e.g. linuxserver/libreoffice:latest): ")))
+         (_ (when (string-empty-p name) (user-error "opwx: App name cannot be empty")))
+         (_ (when (string-empty-p image) (user-error "opwx: Docker image cannot be empty")))
          (mount (read-string "Container mount directory: " "/work"))
          (types-str (read-string "Supported types (comma-separated, e.g. .docx,.xlsx): " ".*"))
          (cmd-str (read-string "Inner container command (optional): " ""))
          (gui (y-or-n-p "Forward X11 DISPLAY for GUI? "))
-         (profile (list :name (string-trim name)
-                        :image (string-trim image)
+         (profile (list :name name
+                        :image image
                         :mount (string-trim mount)
                         :types (or (split-string types-str "," t "[ \t]+") '(".*"))
                         :command (unless (string-empty-p (string-trim cmd-str))
@@ -437,10 +439,10 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
                         :gui gui))
          (app (opwx-app-create
                :id (format "docker:%s" (downcase (replace-regexp-in-string
-                                                  "[^a-zA-Z0-9._-]+" "-" (string-trim name))))
-               :name (string-trim name)
+                                                  "[^a-zA-Z0-9._-]+" "-" name)))
+               :name name
                :command (list :docker profile)
-               :path (string-trim image)
+               :path image
                :types (plist-get profile :types)
                :source :linux-docker)))
     (opwx-config-upsert-custom-app app)

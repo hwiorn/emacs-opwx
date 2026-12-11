@@ -430,7 +430,7 @@ Returns the created process object."
                                 default-directory))
          (argv (if (and (eq system-type 'gnu/linux)
                         (executable-find "setsid"))
-                   (cons "setsid" (cons "-f" command))
+                   (cons "setsid" command)
                  command))
          (process-connection-type nil))
     (opwx-log "Launch detached: %S (dir=%s)" argv default-directory)
