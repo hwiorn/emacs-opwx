@@ -82,16 +82,14 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
     (_ "All Applications")))
 
 (defun opwx-ui--source-label (source)
-  "Return compact display string for `opwx-app' SOURCE keyword."
+  "Return human-friendly category label for `opwx-app' SOURCE keyword."
   (pcase source
-    (:macos "macos")
-    (:linux-desktop "desktop")
-    (:linux-flatpak "flatpak")
-    (:linux-appimage "appimage")
-    (:linux-docker "docker")
-    (:windows "windows")
-    (:custom "custom")
-    (:builtin "action")
+    ((or :macos :linux-desktop :windows) "Apps")
+    (:linux-flatpak "Flatpak")
+    (:linux-appimage "AppImage")
+    (:linux-docker "Docker")
+    (:custom "Custom")
+    (:builtin "Action")
     (_ (format "%s" source))))
 
 (defun opwx-ui--app-display-command (app)
@@ -122,7 +120,7 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
   "Select an `opwx-app' for FILES using `completing-read' with group annotations."
   (let* ((targets (opwx-resolve-targets files))
          (first (car targets))
-         (ranked (opwx-backend-rank-candidates first))
+         (ranked (opwx-backend-rank-candidates targets))
          (table (make-hash-table :test #'equal))
          (candidates nil))
     (dolist (item ranked)
@@ -193,6 +191,8 @@ Set to `emacs' to always use standard Emacs keybindings even with Evil."
     (define-key map (kbd "w") #'opwx-apps-copy-at-point)
     (define-key map (kbd "t") #'opwx-apps-open-terminal)
     (define-key map (kbd "F") #'opwx-apps-open-directory)
+    (define-key map (kbd "T") #'opwx-apps-trash-targets)
+    (define-key map (kbd "U") #'opwx-trash-undo)
     (define-key map (kbd "/") #'opwx-apps-filter)
     (define-key map (kbd "c") #'opwx-apps-clear-filter)
     (define-key map (kbd "S") #'opwx-tramp-sync-back)
@@ -265,6 +265,8 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
      "Y" #'opwx-apps-copy-at-point
      "t" #'opwx-apps-open-terminal
      "F" #'opwx-apps-open-directory
+     "T" #'opwx-apps-trash-targets
+     "U" #'opwx-trash-undo
      "f" #'opwx-apps-filter
      "c" #'opwx-apps-clear-filter
      "S" #'opwx-tramp-sync-back
@@ -281,8 +283,7 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
 \\{opwx-apps-mode-map}"
   (setq tabulated-list-format
         [("M" 2 nil)
-         ("Source" 10 t)
-         ("App" 28 t)
+         ("Apps" 36 t)
          ("Command / Path" 0 nil)])
   (setq tabulated-list-padding 1)
   (tabulated-list-init-header)
@@ -316,8 +317,7 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
   "Rebuild `tabulated-list-entries' for the current `*opwx-apps*' buffer."
   (when opwx-apps--targets
     (let* ((buf (current-buffer))
-           (first (car opwx-apps--targets))
-           (ranked (opwx-backend-rank-candidates first))
+           (ranked (opwx-backend-rank-candidates opwx-apps--targets))
            (filter opwx-apps--filter)
            (on-icon (lambda (png) (when png (opwx-apps--schedule-redraw buf))))
            (entries nil))
@@ -333,8 +333,11 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
                     (string-match-p filter name)
                     (string-match-p filter src)
                     (string-match-p filter cmd))
-            (let ((display-name (concat (opwx-icon-prefix app on-icon) name)))
-              (push (list app (vector mark src display-name cmd)) entries)))))
+            (let* ((badge (unless (memq (opwx-app-source app)
+                                        '(:macos :linux-desktop :windows :builtin))
+                            (format " [%s]" src)))
+                   (display-name (concat (opwx-icon-prefix app on-icon) name (or badge ""))))
+              (push (list app (vector mark display-name cmd)) entries)))))
       (setq tabulated-list-entries (nreverse entries))
       (setq header-line-format (opwx-apps--header-line))
       (tabulated-list-print t))))
@@ -551,6 +554,13 @@ Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
   "Open the target directory in the OS file manager."
   (interactive)
   (opwx-backend-call :open-directory (opwx-target-directory opwx-apps--targets)))
+
+(defun opwx-apps-trash-targets ()
+  "Move the target file(s) associated with `*opwx-apps*' to Trash."
+  (interactive)
+  (when (and opwx-apps--targets
+             (> (or (opwx-move-to-trash opwx-apps--targets) 0) 0))
+    (quit-window)))
 
 (defun opwx-apps-filter (pattern)
   "Filter displayed applications in `*opwx-apps*' by regexp PATTERN."

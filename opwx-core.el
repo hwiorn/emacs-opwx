@@ -47,6 +47,35 @@
   :type 'boolean
   :group 'opwx)
 
+(defcustom opwx-confirm-trash t
+  "When non-nil, ask for confirmation before moving files to Trash."
+  :type 'boolean
+  :group 'opwx)
+
+(defcustom opwx-docker-executable "docker"
+  "Docker or Podman CLI executable used for running scripts in containers."
+  :type 'string
+  :group 'opwx)
+
+(defcustom opwx-docker-script-runners
+  '(("py"   :image "python:3-slim"   :command ("python3"))
+    ("js"   :image "node:lts-alpine" :command ("node"))
+    ("mjs"  :image "node:lts-alpine" :command ("node"))
+    ("ts"   :image "oven/bun:alpine" :command ("bun" "run"))
+    ("rb"   :image "ruby:3-slim"     :command ("ruby"))
+    ("sh"   :image "alpine:latest"   :command ("sh"))
+    ("bash" :image "bash:latest"     :command ("bash"))
+    ("go"   :image "golang:alpine"   :command ("go" "run"))
+    ("pl"   :image "perl:slim"       :command ("perl"))
+    ("php"  :image "php:cli-alpine"  :command ("php")))
+  "Alist mapping script file extensions to Docker runner plists."
+  :type '(repeat (cons string plist))
+  :group 'opwx)
+
+(defvar opwx--trash-history nil
+  "Stack of trashed file batches for `opwx-trash-undo'.
+Each entry is a list of `(:orig ORIG-PATH :trashed TRASH-PATH :info INFO-PATH)'.")
+
 (defconst opwx-cache-schema-version 1
   "Schema version for `opwx-cache-file'.")
 
@@ -397,6 +426,170 @@ when the process finishes.  Optional DEFAULT-DIR sets `default-directory'."
                      name status (length (or output "")))
            (when callback
              (funcall callback status (or output "")))))))))
+
+(defun opwx-command-single-file-p (argv)
+  "Return non-nil if ARGV uses a single-file placeholder (`%f'/`%u'/`%1').
+Returns nil when multi-file placeholders (`%F'/`%U'/`%*') are present."
+  (and (listp argv)
+       (not (cl-some (lambda (tok) (member tok '("%F" "%U" "%*"))) argv))
+       (cl-some (lambda (tok) (member tok '("%f" "%u" "%1" "%L" "%l" "%V" "%v"))) argv)))
+
+(defun opwx--trash-files-dir ()
+  "Return the local OS Trash files directory used for undo tracking, or nil."
+  (cond
+   ((and (bound-and-true-p trash-directory) (file-directory-p trash-directory))
+    (expand-file-name trash-directory))
+   ((eq system-type 'darwin)
+    (let ((d (expand-file-name "~/.Trash")))
+      (when (file-directory-p d) d)))
+   ((eq system-type 'gnu/linux)
+    (let* ((xdg (or (getenv "XDG_DATA_HOME") (expand-file-name "~/.local/share")))
+           (d (expand-file-name "Trash/files" xdg)))
+      (when (file-directory-p d) d)))
+   (t nil)))
+
+(defun opwx--safe-directory-files (dir)
+  "List entries in DIR, returning nil gracefully on permission errors (macOS TCC)."
+  (when (and dir (file-directory-p dir))
+    (condition-case nil
+        (directory-files dir nil nil t)
+      (file-error nil))))
+
+(defun opwx--locate-trashed-file (orig-path trash-dir before-entries)
+  "Locate the trashed path in TRASH-DIR corresponding to ORIG-PATH."
+  (when-let* ((after (opwx--safe-directory-files trash-dir)))
+    (let* ((base (file-name-nondirectory (directory-file-name orig-path)))
+           (added (cl-set-difference after (or before-entries '()) :test #'equal))
+           (direct (expand-file-name base trash-dir)))
+      (cond
+       ((= (length added) 1)
+        (expand-file-name (car added) trash-dir))
+       ((cl-find-if (lambda (name) (string-prefix-p (file-name-sans-extension base) name)) added)
+        (expand-file-name
+         (cl-find-if (lambda (name) (string-prefix-p (file-name-sans-extension base) name)) added)
+         trash-dir))
+       ((file-exists-p direct) direct)
+       (t nil)))))
+
+(defun opwx-move-to-trash (files)
+  "Move local FILES (one or more paths) to the OS Trash / Recycle Bin.
+Records each moved file in `opwx--trash-history' so `opwx-trash-undo' can
+restore them.  Prompts when `opwx-confirm-trash' is non-nil."
+  (let* ((targets (opwx-resolve-targets files))
+         (count (length targets))
+         (label (if (> count 1)
+                    (format "%d files (%s, ...)" count (file-name-nondirectory (car targets)))
+                  (file-name-nondirectory (car targets)))))
+    (when (or (not opwx-confirm-trash)
+              (yes-or-no-p (format "Move %s to Trash? " label)))
+      (let ((moved 0)
+            (batch nil)
+            (trash-dir (opwx--trash-files-dir)))
+        (dolist (f targets)
+          (cond
+           ((file-remote-p f)
+            (user-error "opwx: Moving remote TRAMP file `%s' to local Trash is not supported" f))
+           ((not (file-exists-p f))
+            (opwx-log "Trash skipped missing file: %s" f))
+           (t
+            (let ((before (opwx--safe-directory-files trash-dir)))
+              (move-file-to-trash f)
+              (let* ((trashed (opwx--locate-trashed-file f trash-dir before))
+                     (info (when (and trashed (eq system-type 'gnu/linux))
+                             (let* ((xdg (or (getenv "XDG_DATA_HOME")
+                                             (expand-file-name "~/.local/share")))
+                                    (cand (expand-file-name
+                                           (concat (file-name-nondirectory trashed) ".trashinfo")
+                                           (expand-file-name "Trash/info" xdg))))
+                               (when (file-exists-p cand) cand)))))
+                (push (list :orig f :trashed trashed :info info) batch))
+              (setq moved (1+ moved))))))
+        (when batch
+          (push (nreverse batch) opwx--trash-history))
+        (message "opwx: Moved %d file(s) to Trash (undo with `opwx-trash-undo')" moved)
+        moved))))
+
+(defun opwx-trash-undo ()
+  "Restore the most recently trashed file batch from `opwx--trash-history'."
+  (interactive)
+  (unless opwx--trash-history
+    (user-error "opwx: No trashed files in undo history"))
+  (let ((batch (pop opwx--trash-history))
+        (restored 0))
+    (dolist (entry batch)
+      (let ((orig (plist-get entry :orig))
+            (trashed (plist-get entry :trashed))
+            (info (plist-get entry :info)))
+        (cond
+         ((or (null trashed) (not (file-exists-p trashed)))
+          (message "opwx: Cannot restore `%s' (not found in Trash)" orig))
+         ((and (file-exists-p orig)
+               (not (yes-or-no-p (format "Overwrite existing `%s'? " orig))))
+          nil)
+         (t
+          (let ((parent (file-name-directory (directory-file-name orig))))
+            (when (and parent (not (file-directory-p parent)))
+              (make-directory parent t)))
+          (rename-file trashed orig t)
+          (when (and info (file-exists-p info))
+            (ignore-errors (delete-file info)))
+          (setq restored (1+ restored))))))
+    (message "opwx: Restored %d file(s) from Trash" restored)
+    restored))
+
+;;; Script execution in Docker
+
+(defun opwx-docker-script-runner-for (file)
+  "Return Docker runner plist for script FILE based on extension, or nil."
+  (let ((ext (file-name-extension file)))
+    (when ext
+      (cdr (assoc (downcase ext) opwx-docker-script-runners)))))
+
+(defun opwx-docker-build-script-argv (file &optional image command)
+  "Build `docker run' argv to execute script FILE inside a container."
+  (let* ((expanded (expand-file-name file))
+         (runner (opwx-docker-script-runner-for expanded))
+         (img (or image (plist-get runner :image)
+                  (user-error "opwx: No Docker runner configured for `%s'"
+                              (file-name-nondirectory expanded))))
+         (cmd (or command (plist-get runner :command)))
+         (host-dir (directory-file-name (file-name-directory expanded)))
+         (script-in-container (concat "/work/" (file-name-nondirectory expanded))))
+    (append (list opwx-docker-executable "run" "--rm"
+                  "-v" (format "%s:/work" host-dir)
+                  "-w" "/work"
+                  img)
+            cmd
+            (list script-in-container))))
+
+(defun opwx-docker-run-script (files &optional image command)
+  "Execute script FILES inside Docker asynchronously, showing output buffer."
+  (let* ((targets (opwx-resolve-targets files))
+         (buf (get-buffer-create "*opwx-docker*")))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "=== opwx Docker Script Runner (%s) ===\n"
+                        (format-time-string "%H:%M:%S")))))
+    (display-buffer buf)
+    (dolist (f targets)
+      (let ((argv (opwx-docker-build-script-argv f image command)))
+        (with-current-buffer buf
+          (goto-char (point-max))
+          (insert (format "$ %s\n" (mapconcat #'shell-quote-argument argv " "))))
+        (make-process
+         :name (format "opwx-docker-%s" (file-name-nondirectory f))
+         :buffer buf
+         :command argv
+         :connection-type 'pipe
+         :noquery t
+         :sentinel
+         (lambda (proc event)
+           (when (memq (process-status proc) '(exit signal))
+             (when (buffer-live-p buf)
+               (with-current-buffer buf
+                 (goto-char (point-max))
+                 (insert (format "\n[Finished: %s]\n" (string-trim event))))))))))))
 
 (defun opwx-expand-command-argv (argv files)
   "Expand `%f' / `%F' / `%u' / `%U' placeholders in ARGV for FILES.

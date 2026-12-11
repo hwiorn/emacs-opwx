@@ -19,6 +19,9 @@
 (declare-function opwx-apps "opwx")
 (declare-function opwx-open-directory "opwx")
 (declare-function opwx-open-terminal "opwx")
+(declare-function opwx-trash "opwx")
+(declare-function opwx-trash-undo "opwx-core")
+(declare-function opwx-run-in-docker "opwx")
 
 (defvar opwx-dired-mode-map
   (let ((map (make-sparse-keymap)))
@@ -27,6 +30,9 @@
     (define-key map (kbd "C-c o a") #'opwx-apps)
     (define-key map (kbd "C-c o d") #'opwx-open-directory)
     (define-key map (kbd "C-c o t") #'opwx-open-terminal)
+    (define-key map (kbd "C-c o x") #'opwx-trash)
+    (define-key map (kbd "C-c o u") #'opwx-trash-undo)
+    (define-key map (kbd "C-c o r") #'opwx-run-in-docker)
     map)
   "Keymap for `opwx-dired-mode'.")
 

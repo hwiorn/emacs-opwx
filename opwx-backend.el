@@ -122,6 +122,20 @@ ON-REFRESH, if non-nil, is called if a background refresh finishes."
     :command '(:builtin-terminal)
     :path "External Terminal"
     :types '(".*")
+    :source :builtin)
+   (opwx-app-create
+    :id "builtin:trash"
+    :name "[Move to Trash]"
+    :command '(:builtin-trash)
+    :path "OS Trash / Recycle Bin"
+    :types '(".*")
+    :source :builtin)
+   (opwx-app-create
+    :id "builtin:docker-script"
+    :name "[Run Script in Docker]"
+    :command '(:builtin-docker-script)
+    :path "Docker container runner"
+    :types '(".*")
     :source :builtin)))
 
 ;;; Candidate ranking & file type query
@@ -142,14 +156,15 @@ For TRAMP remote paths, avoid invoking local OS tools and use extension only."
                      backend-keys)))
     combined))
 
-(defun opwx-backend-rank-candidates (file)
-  "Return ranked candidate plists for FILE.
+(defun opwx-backend-rank-candidates (file-or-files)
+  "Return ranked candidate plists for FILE-OR-FILES (single path or list).
 Each element is `(:tier TIER :app APP)' where TIER is one of:
   :default      (user's persistent opwx default for this file type)
   :recommended  (apps matching the file's extension/MIME/UTI)
-  :builtin      (default program, open directory, open terminal)
+  :builtin      (default program, open directory, open terminal, move to trash)
   :all          (all remaining discovered and custom apps)."
-  (let* ((type-keys (opwx-backend-file-types file))
+  (let* ((files (if (listp file-or-files) file-or-files (list file-or-files)))
+         (type-keys (delete-dups (cl-mapcan #'opwx-backend-file-types files)))
          (default-app (opwx-config-find-default type-keys))
          (default-id (and default-app (opwx-app-id default-app)))
          (all (opwx-all-apps))
@@ -197,6 +212,10 @@ Each element is `(:tier TIER :app APP)' where TIER is one of:
                    (opwx-backend-call :open-terminal-command ssh-argv)
                  (user-error "opwx: Cannot construct SSH command for %s" dir)))
            (opwx-backend-call :open-terminal dir))))
+      (:builtin-trash
+       (opwx-move-to-trash targets))
+      (:builtin-docker-script
+       (opwx-docker-run-script targets))
       (_
        (if (opwx-tramp-remote-p targets)
            (pcase (opwx-tramp-resolve-strategy)
@@ -209,26 +228,36 @@ Each element is `(:tier TIER :app APP)' where TIER is one of:
 
 (defun opwx-backend-open-default (files)
   "Open FILES using `opwx' persistent default if configured, else OS default.
-Supports TRAMP remote paths via `opwx-tramp-strategy'."
+For multi-file selections with mixed file types, groups files by their resolved
+default application.  Supports TRAMP remote paths via `opwx-tramp-strategy'."
   (opwx-config-load)
-  (let* ((targets (opwx-resolve-targets files))
-         (type-keys (opwx-backend-file-types (car targets)))
-         (override (opwx-config-find-default type-keys)))
-    (cond
-     (override
-      (opwx-backend-open-with override targets))
-     ((opwx-tramp-remote-p targets)
-      (pcase (opwx-tramp-resolve-strategy)
-        (:remote-exec
-         (opwx-tramp-open-remote-exec
-          (opwx-app-create :id "remote:xdg-open" :name "xdg-open"
-                           :command '("xdg-open") :source :custom)
-          targets))
-        (_
-         (let ((local-files (opwx-tramp-prepare-local-copies targets)))
-           (opwx-backend-call :open-default local-files)))))
-     (t
-      (opwx-backend-call :open-default targets)))))
+  (let ((targets (opwx-resolve-targets files))
+        (groups nil)
+        (os-files nil))
+    (dolist (f targets)
+      (let* ((type-keys (opwx-backend-file-types f))
+             (override (opwx-config-find-default type-keys)))
+        (if override
+            (let* ((id (opwx-app-id override))
+                   (entry (assoc id groups)))
+              (if entry
+                  (setcdr (cdr entry) (append (cddr entry) (list f)))
+                (setq groups (append groups (list (cons id (cons override (list f))))))))
+          (setq os-files (append os-files (list f))))))
+    (dolist (g groups)
+      (opwx-backend-open-with (cadr g) (cddr g)))
+    (when os-files
+      (if (opwx-tramp-remote-p os-files)
+          (pcase (opwx-tramp-resolve-strategy)
+            (:remote-exec
+             (opwx-tramp-open-remote-exec
+              (opwx-app-create :id "remote:xdg-open" :name "xdg-open"
+                               :command '("xdg-open") :source :custom)
+              os-files))
+            (_
+             (let ((local-files (opwx-tramp-prepare-local-copies os-files)))
+               (opwx-backend-call :open-default local-files))))
+        (opwx-backend-call :open-default os-files)))))
 
 (provide 'opwx-backend)
 ;;; opwx-backend.el ends here

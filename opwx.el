@@ -131,6 +131,18 @@ Uses `opwx-ui-style' (`completing-read' by default, or `tabulated-list')."
   (opwx-backend-call :open-terminal (opwx-target-directory files)))
 
 ;;;###autoload
+(defun opwx-trash (&optional files)
+  "Move target FILES (single or multiple) to the OS Trash / Recycle Bin."
+  (interactive)
+  (opwx-move-to-trash files))
+
+;;;###autoload
+(defun opwx-run-in-docker (&optional files)
+  "Run script FILES inside a matching Docker container asynchronously."
+  (interactive)
+  (opwx-docker-run-script files))
+
+;;;###autoload
 (defun opwx-refresh-cache ()
   "Refresh the OS application cache asynchronously in the background."
   (interactive)

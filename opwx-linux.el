@@ -410,19 +410,25 @@ If no file placeholder appears in ARGV, append FILES at the end."
     (opwx-launch-detached (opwx-linux-terminal-exec-argv term command-argv))))
 
 (defun opwx-linux-open-with-app (app files)
-  "Open FILES using Linux APP (Desktop, Flatpak, AppImage, Docker, or Custom)."
-  (let* ((dir (opwx-target-directory files))
-         (argv (if (and (eq (opwx-app-source app) :linux-docker)
-                        (eq (car (opwx-app-command app)) :docker))
-                   (opwx-linux-build-docker-argv app files)
-                 (opwx-linux-expand-exec
-                  (opwx-app-command app) files
-                  (opwx-app-name app) (opwx-app-path app)))))
-    (if (opwx-app-terminal app)
-        (let ((term (opwx-linux--detect-terminal)))
-          (unless term (user-error "opwx: No terminal emulator found"))
-          (opwx-launch-detached (opwx-linux-terminal-exec-argv term argv) dir))
-      (opwx-launch-detached argv dir))))
+  "Open FILES using Linux APP (Desktop, Flatpak, AppImage, Docker, or Custom).
+Fans out per file when APP uses a single-file placeholder (`%f'/`%u')."
+  (let ((batches (if (and (> (length files) 1)
+                          (opwx-command-single-file-p (opwx-app-command app)))
+                     (mapcar #'list files)
+                   (list files))))
+    (dolist (batch batches)
+      (let* ((dir (opwx-target-directory batch))
+             (argv (if (and (eq (opwx-app-source app) :linux-docker)
+                            (eq (car (opwx-app-command app)) :docker))
+                       (opwx-linux-build-docker-argv app batch)
+                     (opwx-linux-expand-exec
+                      (opwx-app-command app) batch
+                      (opwx-app-name app) (opwx-app-path app)))))
+        (if (opwx-app-terminal app)
+            (let ((term (opwx-linux--detect-terminal)))
+              (unless term (user-error "opwx: No terminal emulator found"))
+              (opwx-launch-detached (opwx-linux-terminal-exec-argv term argv) dir))
+          (opwx-launch-detached argv dir))))))
 
 (defun opwx-linux-open-directory (dir)
   "Open DIR in the desktop file manager (Nautilus, Dolphin, etc.) via `xdg-open'."

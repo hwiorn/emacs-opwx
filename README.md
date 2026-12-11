@@ -85,6 +85,9 @@ git clone https://github.com/hwiorn/emacs-opwx.git
 | `opwx-set-os-default` | Set OS-level default application asynchronously |
 | `opwx-open-directory` | Open target directory in OS file manager |
 | `opwx-open-terminal` | Open target directory in external terminal |
+| `opwx-trash` | Move target file(s) (single or multi-file) to OS Trash / Recycle Bin |
+| `opwx-trash-undo` | Restore the most recently trashed file batch from OS Trash |
+| `opwx-run-in-docker` | Run script file(s) (`.py`/`.js`/`.ts`/`.rb`/`.sh`/`.go` etc.) in Docker |
 | `opwx-refresh-cache` | Refresh OS application cache asynchronously |
 | `opwx-icon-clear-cache` | Clear in-memory and disk application thumbnail PNG cache |
 | `opwx-mode` | Toggle `find-file` external-open interception |
@@ -110,6 +113,7 @@ git clone https://github.com/hwiorn/emacs-opwx.git
 | Jump to target file's directory in Dired | `J` | `gd` / `gJ` |
 | Copy app path or command | `w` | `y` / `Y` |
 | Open target directory in terminal / file manager | `t` / `F` | `t` / `F` |
+| Move target file(s) to OS Trash / Undo Trash | `T` / `U` | `T` / `U` |
 | Filter apps / Clear filter | `/` / `c` | `f` / `c` |
 | Sync modified TRAMP local mirror(s) back | `S` | `S` |
 | Refresh application cache asynchronously | `g` | `gr` |

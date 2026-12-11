@@ -307,9 +307,9 @@
               ;; Filter to VLC only
               (opwx-apps-filter "VLC")
               (should (= (length tabulated-list-entries) 1))
-              ;; Clear filter restores all entries (2 apps + 3 builtins = 5)
+              ;; Clear filter restores all entries (2 apps + 5 builtins = 7)
               (opwx-apps-clear-filter)
-              (should (= (length tabulated-list-entries) 5)))
+              (should (= (length tabulated-list-entries) 7)))
           (when (buffer-live-p buf) (kill-buffer buf)))))))
 
 (ert-deftest opwx-mode-find-file-matching-and-toggle ()
@@ -636,7 +636,7 @@
               (cands (all-completions "" captured-table)))
           (should (eq (car meta) 'metadata))
           (should (member "Viewer" cands))
-          (should (cl-some (lambda (c) (string-match-p "Viewer \\[custom" c)) cands)))))))
+          (should (cl-some (lambda (c) (string-match-p "Viewer \\[Custom" c)) cands)))))))
 
 (ert-deftest opwx-e2e-mode-internal-read-and-bypass ()
   "E2E: `opwx-mode' never breaks internal `insert-file-contents' and allows bypass."
@@ -806,7 +806,7 @@
         (should affix-fn)
         (should (equal (nth 0 (car affixed)) "Zathura"))
         (should (equal (nth 1 (car affixed)) "[IMG] "))
-        (should (string-match-p "\\[custom\\]" (nth 2 (car affixed))))))))
+        (should (string-match-p "\\[Custom\\]" (nth 2 (car affixed))))))))
 
 (ert-deftest opwx-e2e-macos-live-icon-extraction ()
   "Live macOS E2E: extract a real .app icon via `sips' into disk PNG cache."
@@ -908,6 +908,99 @@
   (let ((before (length (process-list))))
     (opwx-launch-detached (list "/bin/sh" "-c" "exit 0"))
     (should (= (length (process-list)) before))))
+
+;;; Multi-file & Move-to-Trash Action tests
+
+(ert-deftest opwx-multifile-single-placeholder-fanout ()
+  "Test apps with single-file `%f'/`%u'/`%1' launch once per file for multi-file."
+  ;; Linux %f fanout
+  (let ((launched nil)
+        (app (opwx-app-create :id "desktop:evince" :name "Evince"
+                              :command '("evince" "%f")
+                              :source :linux-desktop)))
+    (cl-letf (((symbol-function 'opwx-launch-detached)
+               (lambda (argv &optional _dir) (push argv launched))))
+      (opwx-linux-open-with-app app '("/tmp/a.pdf" "/tmp/b.pdf"))
+      (should (= (length launched) 2))
+      (should (equal (nreverse launched)
+                     '(("evince" "/tmp/a.pdf") ("evince" "/tmp/b.pdf"))))))
+  ;; Windows %1 fanout
+  (let ((launched nil)
+        (app (opwx-app-create :id "win:sumatra" :name "Sumatra"
+                              :command '("SumatraPDF.exe" "%1")
+                              :source :windows)))
+    (cl-letf (((symbol-function 'opwx-launch-detached)
+               (lambda (argv &optional _dir) (push argv launched))))
+      (opwx-windows-open-with-app app '("/tmp/a.pdf" "/tmp/b.pdf"))
+      (should (= (length launched) 2)))))
+
+(ert-deftest opwx-multifile-mixed-types-open-default ()
+  "Test `opwx-backend-open-default' routes mixed-extension files to their own defaults."
+  (let* ((pdf-app (opwx-app-create :id "custom:pdfv" :name "PDFV"
+                                   :command '("pdfv" "%F") :source :custom))
+         (opwx--defaults (list (cons '(:ext "pdf") pdf-app)))
+         (opwx--config-loaded t)
+         (custom-opened nil)
+         (os-opened nil)
+         (opwx-backend-override :mock)
+         (opwx--backends
+          (list (cons :mock
+                      (list :file-types (lambda (f) (list (opwx-file-extension-key f)))
+                            :open-with-app (lambda (a fs) (push (cons (opwx-app-id a) fs) custom-opened))
+                            :open-default (lambda (fs) (setq os-opened (append os-opened fs))))))))
+    (opwx-backend-open-default '("/tmp/one.pdf" "/tmp/two.png" "/tmp/three.pdf"))
+    (should (equal custom-opened '(("custom:pdfv" "/tmp/one.pdf" "/tmp/three.pdf"))))
+    (should (equal os-opened '("/tmp/two.png")))))
+
+(ert-deftest opwx-builtin-trash-action-and-multifile ()
+  "Test `[Move to Trash]' built-in action moves multiple files to trash safely."
+  (opwx-test-with-temp-dir tmp
+    (let* ((f1 (expand-file-name "old1.txt" tmp))
+           (f2 (expand-file-name "old2.txt" tmp))
+           (trashed nil)
+           (opwx-confirm-trash nil)
+           (trash-app (cl-find "builtin:trash" (opwx-backend-builtin-apps)
+                               :key #'opwx-app-id :test #'equal)))
+      (with-temp-file f1 (insert "1"))
+      (with-temp-file f2 (insert "2"))
+      (should trash-app)
+      (cl-letf (((symbol-function 'move-file-to-trash)
+                 (lambda (f) (push f trashed))))
+        (opwx-backend-open-with trash-app (list f1 f2))
+        (should (equal (nreverse trashed) (list f1 f2)))))))
+
+(ert-deftest opwx-trash-undo-restores-multifile-batch ()
+  "Test `opwx-trash-undo' restores trashed files back to original paths."
+  (opwx-test-with-temp-dir tmp
+    (let* ((trash-dir (expand-file-name "fake-trash" tmp))
+           (f1 (expand-file-name "doc1.txt" tmp))
+           (f2 (expand-file-name "doc2.txt" tmp))
+           (trash-directory trash-dir)
+           (opwx-confirm-trash nil)
+           (opwx--trash-history nil))
+      (make-directory trash-dir t)
+      (with-temp-file f1 (insert "alpha"))
+      (with-temp-file f2 (insert "beta"))
+      (cl-letf (((symbol-function 'move-file-to-trash)
+                 (lambda (file)
+                   (rename-file file (expand-file-name (file-name-nondirectory file) trash-dir) t))))
+        (opwx-move-to-trash (list f1 f2))
+        (should-not (file-exists-p f1))
+        (should-not (file-exists-p f2))
+        (should (= (opwx-trash-undo) 2))
+        (should (file-exists-p f1))
+        (should (file-exists-p f2))))))
+
+(ert-deftest opwx-docker-script-runner-argv ()
+  "Test building Docker runner argv for script files (.py, .js, .sh, .go)."
+  (let ((py-argv (opwx-docker-build-script-argv "/tmp/proj/hello.py"))
+        (js-argv (opwx-docker-build-script-argv "/tmp/proj/index.js")))
+    (should (equal (car py-argv) "docker"))
+    (should (member "python:3-slim" py-argv))
+    (should (member "python3" py-argv))
+    (should (member "/work/hello.py" py-argv))
+    (should (member "node:lts-alpine" js-argv))
+    (should (member "/work/index.js" js-argv))))
 
 (provide 'opwx-test)
 ;;; opwx-test.el ends here

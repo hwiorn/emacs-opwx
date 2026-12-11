@@ -168,13 +168,19 @@ $out | ConvertTo-Json -Compress -Depth 4"
         (opwx-launch-detached (list "cmd.exe" "/c" "start" "" native))))))
 
 (defun opwx-windows-open-with-app (app files)
-  "Open FILES using Windows APP asynchronously."
-  (let* ((native-files (mapcar (lambda (f) (convert-standard-filename (expand-file-name f)))
-                               files))
-         (argv (opwx-windows-expand-command (opwx-app-command app) native-files)))
-    (if (opwx-app-terminal app)
-        (opwx-windows-open-terminal-command argv)
-      (opwx-launch-detached argv (opwx-target-directory files)))))
+  "Open FILES using Windows APP asynchronously.
+Fans out one launch per file when APP uses `%1'/`%L'."
+  (let ((batches (if (and (> (length files) 1)
+                          (opwx-command-single-file-p (opwx-app-command app)))
+                     (mapcar #'list files)
+                   (list files))))
+    (dolist (batch batches)
+      (let* ((native-files (mapcar (lambda (f) (convert-standard-filename (expand-file-name f)))
+                                   batch))
+             (argv (opwx-windows-expand-command (opwx-app-command app) native-files)))
+        (if (opwx-app-terminal app)
+            (opwx-windows-open-terminal-command argv)
+          (opwx-launch-detached argv (opwx-target-directory batch)))))))
 
 (defun opwx-windows-open-directory (dir)
   "Open DIR in Windows Explorer."

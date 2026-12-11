@@ -185,11 +185,18 @@ Invoke CALLBACK with the resulting list of `opwx-app' structs."
   (opwx-launch-detached (append (list "open" "--") files)))
 
 (defun opwx-macos-open-with-app (app files)
-  "Open FILES with APP on macOS asynchronously."
-  (let ((argv (opwx-macos-build-open-argv app files)))
-    (if (opwx-app-terminal app)
-        (opwx-macos-open-terminal-command argv)
-      (opwx-launch-detached argv))))
+  "Open FILES with APP on macOS asynchronously.
+Fans out one launch per file when custom APP uses `%f'/`%u'."
+  (let ((batches (if (and (> (length files) 1)
+                          (eq (opwx-app-source app) :custom)
+                          (opwx-command-single-file-p (opwx-app-command app)))
+                     (mapcar #'list files)
+                   (list files))))
+    (dolist (batch batches)
+      (let ((argv (opwx-macos-build-open-argv app batch)))
+        (if (opwx-app-terminal app)
+            (opwx-macos-open-terminal-command argv)
+          (opwx-launch-detached argv))))))
 
 (defun opwx-macos-open-directory (dir)
   "Open DIR in macOS Finder."
