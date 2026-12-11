@@ -5,6 +5,14 @@
 - **Author:** Tim Lee `<hwiorn@gmail.com>`
 - **Requires:** GNU Emacs 28.1+
 
+## Screenshots
+
+### Interactive Application Manager (`M-x opwx-apps`)
+![opwx-apps tabulated-list UI](docs/images/opwx-apps.png)
+
+### Grouped `completing-read` Picker (`M-x opwx-open-with`)
+![opwx completing-read UI](docs/images/opwx-completing-read.png)
+
 ## Features
 
 - **Universal Target Resolution:** Works outside Dired — automatically targets Dired marked/cursor files, `buffer-file-name`, filename at point, or `default-directory`.
