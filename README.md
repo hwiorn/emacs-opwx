@@ -82,27 +82,28 @@ git clone https://github.com/hwiorn/emacs-opwx.git
 | `opwx-tramp-sync-back` | Upload modified local TRAMP mirror(s) back to remote |
 | `opwx-tramp-cleanup` | Stop TRAMP file watchers and delete local mirror cache |
 
-## `*opwx-apps*` Buffer Keybindings
+## `*opwx-apps*` Buffer Keybindings (Emacs vs Evil)
 
-| Key | Action |
-|---|---|
-| `RET` / `o` | Open target file(s) with app at point |
-| `d` | Set app at point as persistent `opwx` default |
-| `D` | Set app at point as OS default (async) |
-| `u` | Unset persistent `opwx` default |
-| `a` | Add a custom application / command |
-| `A` | Add a Docker application profile |
-| `e` | Edit app entry at point (saves as custom override) |
-| `k` / `x` | Delete custom app entry at point |
-| `j` / `f` | Jump to `.desktop` file (edit) or app directory in Dired |
-| `J` | Jump to target file's directory in Dired |
-| `w` | Copy app path or command to kill-ring |
-| `t` | Open target directory in external terminal |
-| `F` | Open target directory in OS file manager |
-| `/` / `c` | Filter applications by regexp / Clear filter |
-| `S` | Sync modified TRAMP local mirror(s) back to remote |
-| `g` | Refresh application cache asynchronously |
-| `q` | Quit window |
+`*opwx-apps*` automatically adapts to **Emacs mode** (or Evil `emacs` state via `C-z`) and **Evil mode** (`normal`/`motion` state, preserving `j`/`k`/`gg`/`G`/`/`). Customize `opwx-apps-evil-initial-state` (`normal`, `motion`, or `emacs`).
+
+| Action | Emacs mode | Evil (`normal` / `motion`) |
+|---|---|---|
+| Navigate / Search | `n` / `p` / `C-s` | `j` / `k` / `gg` / `G` / `/` |
+| Open target file(s) with app at point | `RET` / `o` | `RET` / `o` |
+| Set app at point as persistent `opwx` default | `d` | `d` |
+| Set app at point as OS default (async) | `D` | `D` |
+| Unset persistent `opwx` default | `u` | `u` |
+| Add custom app / Docker app | `a` / `A` | `a` / `A` |
+| Edit app entry at point | `e` | `e` |
+| Delete custom app entry at point | `k` / `x` | `x` / `X` |
+| Jump to `.desktop` file or app directory | `j` / `f` | `gf` / `go` |
+| Jump to target file's directory in Dired | `J` | `gd` / `gJ` |
+| Copy app path or command | `w` | `y` / `Y` |
+| Open target directory in terminal / file manager | `t` / `F` | `t` / `F` |
+| Filter apps / Clear filter | `/` / `c` | `f` / `c` |
+| Sync modified TRAMP local mirror(s) back | `S` | `S` |
+| Refresh application cache asynchronously | `g` | `gr` |
+| Quit window | `q` | `q` / `ZQ` |
 
 ## Testing & Verification
 

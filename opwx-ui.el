@@ -25,6 +25,14 @@
 (declare-function dired-jump "dired-x")
 (declare-function dired-goto-file "dired")
 (declare-function opwx-linux-docker-profile-to-app "opwx-linux")
+(declare-function evil-set-initial-state "evil")
+(declare-function evil-define-key* "evil")
+
+(defvar evil-local-mode)
+(defvar evil-state)
+(defvar evil-normal-state-entry-hook)
+(defvar evil-motion-state-entry-hook)
+(defvar evil-emacs-state-entry-hook)
 
 (defcustom opwx-ui-style 'completing-read
   "Default UI style for `opwx-open-with'.
@@ -32,6 +40,14 @@ Either `completing-read' (minibuffer, Vertico/Ivy/Helm compatible) or
 `tabulated-list' (opens `*opwx-apps*' interactive buffer)."
   :type '(choice (const :tag "Completing-read (minibuffer)" completing-read)
                  (const :tag "Tabulated list buffer (*opwx-apps*)" tabulated-list))
+  :group 'opwx)
+
+(defcustom opwx-apps-evil-initial-state 'normal
+  "Initial Evil state used in `*opwx-apps*' when `evil' is active.
+Set to `emacs' to always use standard Emacs keybindings even with Evil."
+  :type '(choice (const :tag "Normal state (Vim keys)" normal)
+                 (const :tag "Motion state (Vim motion keys)" motion)
+                 (const :tag "Emacs state (Emacs keys)" emacs))
   :group 'opwx)
 
 (defconst opwx-apps-buffer-name "*opwx-apps*"
@@ -168,6 +184,78 @@ Either `completing-read' (minibuffer, Vertico/Ivy/Helm compatible) or
     map)
   "Keymap for `opwx-apps-mode'.")
 
+(defun opwx-ui--evil-active-p ()
+  "Return non-nil when Evil is active in the current buffer outside Emacs state."
+  (and (bound-and-true-p evil-local-mode)
+       (not (eq (bound-and-true-p evil-state) 'emacs))))
+
+(defun opwx-apps--header-line ()
+  "Build the header line for `*opwx-apps*' matching Evil vs Emacs keybindings."
+  (let* ((first (car opwx-apps--targets))
+         (target-label
+          (cond
+           ((null first) "")
+           ((> (length opwx-apps--targets) 1)
+            (format "%d files (%s...)"
+                    (length opwx-apps--targets)
+                    (file-name-nondirectory first)))
+           (t (file-name-nondirectory first))))
+         (filter-label
+          (if (and opwx-apps--filter (not (string-empty-p opwx-apps--filter)))
+              (format " (filter: %s)" opwx-apps--filter)
+            ""))
+         (hints
+          (if (opwx-ui--evil-active-p)
+              "[RET:open d:def D:OS-def a:add e:edit x:del gf:jump y:copy f:filter S:sync gr:refresh]"
+            "[RET:open d:def D:OS-def a:add e:edit k:del j:jump w:copy /:filter S:sync g:refresh]")))
+    (format " opwx%s: %s%s  %s"
+            (if (and opwx-apps--targets (opwx-tramp-remote-p opwx-apps--targets))
+                " [TRAMP]"
+              "")
+            target-label filter-label hints)))
+
+(defun opwx-apps--update-header-line ()
+  "Refresh `header-line-format' in `*opwx-apps*' (e.g. after Evil state switch)."
+  (when (derived-mode-p 'opwx-apps-mode)
+    (setq header-line-format (opwx-apps--header-line))
+    (force-mode-line-update)))
+
+(defun opwx-apps-setup-evil ()
+  "Configure Evil-idiomatic keybindings for `opwx-apps-mode'.
+Preserves `j', `k', `gg', `G', and `/' for Vim navigation/search."
+  (when (fboundp 'evil-set-initial-state)
+    (evil-set-initial-state 'opwx-apps-mode opwx-apps-evil-initial-state))
+  (when (fboundp 'evil-define-key*)
+    (evil-define-key*
+     '(normal motion) opwx-apps-mode-map
+     (kbd "RET") #'opwx-apps-open-at-point
+     "o" #'opwx-apps-open-at-point
+     "d" #'opwx-apps-set-default-at-point
+     "D" #'opwx-apps-set-os-default-at-point
+     "u" #'opwx-apps-unset-default
+     "a" #'opwx-apps-add-custom
+     "A" #'opwx-apps-add-docker
+     "e" #'opwx-apps-edit-at-point
+     "x" #'opwx-apps-delete-at-point
+     "X" #'opwx-apps-delete-at-point
+     "gf" #'opwx-apps-jump-to-app
+     "go" #'opwx-apps-jump-to-app
+     "gd" #'opwx-apps-jump-to-target
+     "gJ" #'opwx-apps-jump-to-target
+     "y" #'opwx-apps-copy-at-point
+     "Y" #'opwx-apps-copy-at-point
+     "t" #'opwx-apps-open-terminal
+     "F" #'opwx-apps-open-directory
+     "f" #'opwx-apps-filter
+     "c" #'opwx-apps-clear-filter
+     "S" #'opwx-tramp-sync-back
+     "gr" #'opwx-apps-refresh
+     "q" #'quit-window
+     "ZQ" #'quit-window)))
+
+(with-eval-after-load 'evil
+  (opwx-apps-setup-evil))
+
 (define-derived-mode opwx-apps-mode tabulated-list-mode "OPWX-Apps"
   "Major mode for selecting and managing external applications in `emacs-opwx'.
 
@@ -178,7 +266,10 @@ Either `completing-read' (minibuffer, Vertico/Ivy/Helm compatible) or
          ("App" 28 t)
          ("Command / Path" 0 nil)])
   (setq tabulated-list-padding 1)
-  (tabulated-list-init-header))
+  (tabulated-list-init-header)
+  (add-hook 'evil-normal-state-entry-hook #'opwx-apps--update-header-line nil t)
+  (add-hook 'evil-motion-state-entry-hook #'opwx-apps--update-header-line nil t)
+  (add-hook 'evil-emacs-state-entry-hook #'opwx-apps--update-header-line nil t))
 
 (defun opwx-apps--app-at-point ()
   "Return the `opwx-app' struct at point in `*opwx-apps*', or signal error."
@@ -208,17 +299,7 @@ Either `completing-read' (minibuffer, Vertico/Ivy/Helm compatible) or
                     (string-match-p filter cmd))
             (push (list app (vector mark src name cmd)) entries))))
       (setq tabulated-list-entries (nreverse entries))
-      (setq header-line-format
-            (format " opwx%s: %s%s  [RET:open d:default D:OS-default a:add e:edit j:jump S:sync /:filter g:refresh]"
-                    (if (opwx-tramp-remote-p opwx-apps--targets) " [TRAMP]" "")
-                    (if (> (length opwx-apps--targets) 1)
-                        (format "%d files (%s...)"
-                                (length opwx-apps--targets)
-                                (file-name-nondirectory first))
-                      (file-name-nondirectory first))
-                    (if (and filter (not (string-empty-p filter)))
-                        (format " (filter: %s)" filter)
-                      "")))
+      (setq header-line-format (opwx-apps--header-line))
       (tabulated-list-print t))))
 
 (defun opwx-apps-show (files)

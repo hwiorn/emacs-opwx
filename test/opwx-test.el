@@ -478,5 +478,43 @@
                 (kill-buffer buf))))
         (opwx-mode -1)))))
 
+(ert-deftest opwx-ui-evil-vs-emacs-mode-keybindings-and-header ()
+  "Test `*opwx-apps*' distinguishes Evil state from Emacs mode."
+  (let ((evil-bindings nil)
+        (initial-state-set nil))
+    (cl-letf (((symbol-function 'evil-set-initial-state)
+               (lambda (mode state)
+                 (setq initial-state-set (cons mode state))))
+              ((symbol-function 'evil-define-key*)
+               (lambda (states keymap &rest bindings)
+                 (setq evil-bindings (list :states states :keymap keymap :bindings bindings)))))
+      (opwx-apps-setup-evil)
+      (should (equal initial-state-set (cons 'opwx-apps-mode opwx-apps-evil-initial-state)))
+      (let ((plist (plist-get evil-bindings :bindings)))
+        ;; Evil bindings use gr/gf/x/y/f and do NOT clobber j/k//
+        (should (member "gr" plist))
+        (should (member "gf" plist))
+        (should (member "x" plist))
+        (should (member "y" plist))
+        (should (member "f" plist))
+        (should-not (member "j" plist))
+        (should-not (member "k" plist))
+        (should-not (member "/" plist)))))
+  ;; Header line switches between Evil and Emacs hints
+  (with-temp-buffer
+    (setq-local opwx-apps--targets '("/tmp/demo.pdf"))
+    (setq-local opwx-apps--filter nil)
+    (setq-local evil-local-mode nil)
+    (setq-local evil-state nil)
+    (should (string-match-p "j:jump" (opwx-apps--header-line)))
+    (should (string-match-p "g:refresh" (opwx-apps--header-line)))
+    (setq-local evil-local-mode t)
+    (setq-local evil-state 'normal)
+    (should (string-match-p "gf:jump" (opwx-apps--header-line)))
+    (should (string-match-p "gr:refresh" (opwx-apps--header-line)))
+    (setq-local evil-state 'emacs)
+    (should (string-match-p "j:jump" (opwx-apps--header-line)))
+    (should (string-match-p "g:refresh" (opwx-apps--header-line)))))
+
 (provide 'opwx-test)
 ;;; opwx-test.el ends here
