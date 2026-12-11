@@ -421,9 +421,11 @@ If no placeholder appears, append FILES to ARGV."
       (append result files))))
 
 (defun opwx-launch-detached (command &optional working-dir)
-  "Launch external COMMAND (argv list) asynchronously and detached from Emacs.
+  "Launch external COMMAND (argv list) detached with `/dev/null' stdio.
 Never uses shell string interpolation.  WORKING-DIR sets `default-directory'.
-Returns the created process object."
+Uses `call-process' with destination `0' (fire-and-forget) plus `setsid' on
+Linux so child GUI apps leave zero open pipes, zero entries in `process-list',
+zero zombie processes, and survive Emacs exit."
   (unless (and (listp command) (stringp (car command)))
     (user-error "opwx: Invalid command argv: %S" command))
   (let* ((default-directory (or (and working-dir (file-directory-p working-dir) working-dir)
@@ -431,15 +433,9 @@ Returns the created process object."
          (argv (if (and (eq system-type 'gnu/linux)
                         (executable-find "setsid"))
                    (cons "setsid" command)
-                 command))
-         (process-connection-type nil))
+                 command)))
     (opwx-log "Launch detached: %S (dir=%s)" argv default-directory)
-    (make-process
-     :name (format "opwx-launch-%s" (file-name-nondirectory (car command)))
-     :buffer nil
-     :command argv
-     :connection-type 'pipe
-     :noquery t)))
+    (apply #'call-process (car argv) nil 0 nil (cdr argv))))
 
 (provide 'opwx-core)
 ;;; opwx-core.el ends here

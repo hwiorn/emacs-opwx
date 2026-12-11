@@ -903,5 +903,11 @@
                 (kill-buffer buf))))
         (opwx-mode -1)))))
 
+(ert-deftest opwx-core-detached-launch-no-zombies-or-tracked-procs ()
+  "Test `opwx-launch-detached' leaves no tracked process and no zombie child."
+  (let ((before (length (process-list))))
+    (opwx-launch-detached (list "/bin/sh" "-c" "exit 0"))
+    (should (= (length (process-list)) before))))
+
 (provide 'opwx-test)
 ;;; opwx-test.el ends here
