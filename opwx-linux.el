@@ -375,6 +375,25 @@ If no file placeholder appears in ARGV, append FILES at the end."
   (dolist (f files)
     (opwx-launch-detached (list "xdg-open" f) (opwx-target-directory (list f)))))
 
+(defun opwx-linux-terminal-exec-argv (term command-argv)
+  "Wrap COMMAND-ARGV so Linux terminal TERM executes it interactively."
+  (let ((base (file-name-nondirectory term)))
+    (cond
+     ((member base '("gnome-terminal" "mate-terminal"))
+      (append (list term "--") command-argv))
+     ((equal base "wezterm")
+      (append (list term "start" "--") command-argv))
+     ((equal base "kitty")
+      (cons term command-argv))
+     (t
+      (append (list term "-e") command-argv)))))
+
+(defun opwx-linux-open-terminal-command (command-argv)
+  "Launch COMMAND-ARGV inside the detected Linux terminal emulator."
+  (let ((term (opwx-linux--detect-terminal)))
+    (unless term (user-error "opwx: No terminal emulator found"))
+    (opwx-launch-detached (opwx-linux-terminal-exec-argv term command-argv))))
+
 (defun opwx-linux-open-with-app (app files)
   "Open FILES using Linux APP (Desktop, Flatpak, AppImage, Docker, or Custom)."
   (let* ((dir (opwx-target-directory files))
@@ -387,7 +406,7 @@ If no file placeholder appears in ARGV, append FILES at the end."
     (if (opwx-app-terminal app)
         (let ((term (opwx-linux--detect-terminal)))
           (unless term (user-error "opwx: No terminal emulator found"))
-          (opwx-launch-detached (append (list term "-e") argv) dir))
+          (opwx-launch-detached (opwx-linux-terminal-exec-argv term argv) dir))
       (opwx-launch-detached argv dir))))
 
 (defun opwx-linux-open-directory (dir)
@@ -440,6 +459,7 @@ If no file placeholder appears in ARGV, append FILES at the end."
        :open-with-app #'opwx-linux-open-with-app
        :open-directory #'opwx-linux-open-directory
        :open-terminal #'opwx-linux-open-terminal
+       :open-terminal-command #'opwx-linux-open-terminal-command
        :set-os-default #'opwx-linux-set-os-default))
 
 (provide 'opwx-linux)

@@ -190,6 +190,13 @@ $out | ConvertTo-Json -Compress -Depth 4"
         (opwx-launch-detached (list term "-d" native))
       (opwx-launch-detached (list term) dir))))
 
+(defun opwx-windows-open-terminal-command (command-argv)
+  "Run COMMAND-ARGV inside a Windows terminal emulator."
+  (let ((term (or (executable-find opwx-windows-terminal) "cmd.exe")))
+    (if (string-match-p "wt\\(\\.exe\\)?\\'" term)
+        (opwx-launch-detached (cons term command-argv))
+      (opwx-launch-detached (append (list "cmd.exe" "/k") command-argv)))))
+
 (defun opwx-windows-set-os-default (_app file _type-keys &optional callback)
   "Open Windows Default Apps settings / OpenWith UI for FILE.
 Modern Windows 10/11 protects UserChoice hashes against direct registry edits."
@@ -209,6 +216,7 @@ Modern Windows 10/11 protects UserChoice hashes against direct registry edits."
        :open-with-app #'opwx-windows-open-with-app
        :open-directory #'opwx-windows-open-directory
        :open-terminal #'opwx-windows-open-terminal
+       :open-terminal-command #'opwx-windows-open-terminal-command
        :set-os-default #'opwx-windows-set-os-default))
 
 (provide 'opwx-windows)

@@ -163,6 +163,16 @@ Invoke CALLBACK with the resulting list of `opwx-app' structs."
   "Open DIR in `opwx-macos-terminal'."
   (opwx-launch-detached (list "open" "-a" opwx-macos-terminal "--" dir)))
 
+(defun opwx-macos-open-terminal-command (command-argv)
+  "Run COMMAND-ARGV inside macOS Terminal via `osascript'."
+  (let* ((shell-cmd (mapconcat #'shell-quote-argument command-argv " "))
+         (escaped (replace-regexp-in-string
+                   "\"" "\\\\\""
+                   (replace-regexp-in-string "\\\\" "\\\\\\\\" shell-cmd)))
+         (script (format "tell application %S\nactivate\ndo script \"%s\"\nend tell"
+                         opwx-macos-terminal escaped)))
+    (opwx-launch-detached (list "osascript" "-e" script))))
+
 ;;; OS Default Program
 
 (defun opwx-macos-set-os-default (app file type-keys &optional callback)
@@ -205,6 +215,7 @@ Invoke CALLBACK with the resulting list of `opwx-app' structs."
        :open-with-app #'opwx-macos-open-with-app
        :open-directory #'opwx-macos-open-directory
        :open-terminal #'opwx-macos-open-terminal
+       :open-terminal-command #'opwx-macos-open-terminal-command
        :set-os-default #'opwx-macos-set-os-default))
 
 (provide 'opwx-macos)

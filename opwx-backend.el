@@ -186,7 +186,7 @@ Each element is `(:tier TIER :app APP)' where TIER is one of:
          (if (file-remote-p dir)
              (let ((ssh-argv (opwx-tramp-ssh-command dir)))
                (if ssh-argv
-                   (opwx-launch-detached ssh-argv)
+                   (opwx-backend-call :open-terminal-command ssh-argv)
                  (user-error "opwx: Cannot open remote directory %s in local file manager" dir)))
            (opwx-backend-call :open-directory dir))))
       (:builtin-terminal
@@ -194,7 +194,7 @@ Each element is `(:tier TIER :app APP)' where TIER is one of:
          (if (file-remote-p dir)
              (let ((ssh-argv (opwx-tramp-ssh-command dir)))
                (if ssh-argv
-                   (opwx-launch-detached ssh-argv)
+                   (opwx-backend-call :open-terminal-command ssh-argv)
                  (user-error "opwx: Cannot construct SSH command for %s" dir)))
            (opwx-backend-call :open-terminal dir))))
       (_

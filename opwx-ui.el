@@ -108,9 +108,11 @@ Either `completing-read' (minibuffer, Vertico/Ivy/Helm compatible) or
     (dolist (item ranked)
       (let* ((app (plist-get item :app))
              (base (opwx-app-name app))
-             (label (if (gethash base table)
-                        (format "%s [%s]" base (opwx-ui--source-label (opwx-app-source app)))
-                      base)))
+             (label (cond
+                     ((not (gethash base table)) base)
+                     ((not (gethash (format "%s [%s]" base (opwx-ui--source-label (opwx-app-source app))) table))
+                      (format "%s [%s]" base (opwx-ui--source-label (opwx-app-source app))))
+                     (t (format "%s [%s]" base (opwx-app-id app))))))
         (puthash label item table)
         (push label candidates)))
     (setq candidates (nreverse candidates))
@@ -278,15 +280,17 @@ Either `completing-read' (minibuffer, Vertico/Ivy/Helm compatible) or
 (defun opwx-apps-add-custom ()
   "Interactively add a new custom application entry."
   (interactive)
-  (let* ((name (read-string "App name: "))
-         (cmd-str (read-string "Command (e.g. zathura %F or /path/to/app): "))
+  (let* ((name (string-trim (read-string "App name: ")))
+         (cmd-str (string-trim (read-string "Command (e.g. zathura %F or /path/to/app): ")))
+         (_ (when (string-empty-p name) (user-error "opwx: App name cannot be empty")))
+         (_ (when (string-empty-p cmd-str) (user-error "opwx: Command cannot be empty")))
          (types-str (read-string "Supported types (comma-separated, e.g. .pdf,application/pdf or .*): " ".*"))
          (path (read-string "App path (optional, for jump): " ""))
          (terminal (y-or-n-p "Run inside external terminal? "))
          (argv (split-string-and-unquote cmd-str))
          (types (split-string types-str "," t "[ \t]+"))
          (app (opwx-app-create
-               :name (string-trim name)
+               :name name
                :command argv
                :path (unless (string-empty-p (string-trim path)) (string-trim path))
                :types (or types '(".*"))

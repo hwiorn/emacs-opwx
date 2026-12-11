@@ -95,9 +95,8 @@ ACTION can be:
              (eq operation 'insert-file-contents)
              (consp args)
              (stringp (car args))
-             ;; Only intercept when visiting a file in a buffer (not internal load/temp reads)
-             buffer-file-name
-             (equal (expand-file-name (car args)) (expand-file-name buffer-file-name)))
+             ;; `visit' (2nd arg) is non-nil only when visiting via find-file
+             (nth 1 args))
         (let* ((file (expand-file-name (car args)))
                (action (opwx-mode-match-file file)))
           (if (and action

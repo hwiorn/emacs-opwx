@@ -343,9 +343,15 @@ expand each.  When FILES is nil, inspect the current buffer:
 (defun opwx-target-directory (files)
   "Return the directory containing the first path in FILES."
   (let ((first (car (opwx-resolve-targets files))))
-    (if (file-directory-p first)
-        (file-name-as-directory first)
-      (file-name-directory first))))
+    (cond
+     ((file-remote-p first)
+      (if (directory-name-p first)
+          first
+        (or (file-name-directory first) first)))
+     ((file-directory-p first)
+      (file-name-as-directory first))
+     (t
+      (file-name-directory first)))))
 
 (defun opwx-file-extension-key (file)
   "Return `(:ext EXT)' key for FILE if it has an extension, else nil."

@@ -405,5 +405,78 @@
   (should (eq (lookup-key opwx-dired-mode-map (kbd "C-c o o")) #'opwx-open))
   (should (eq (lookup-key opwx-dired-mode-map (kbd "C-c o a")) #'opwx-apps)))
 
+;;; Review-driven regression & E2E tests
+
+(ert-deftest opwx-tramp-remote-exec-expands-placeholders ()
+  "Regression: `opwx-tramp-open-remote-exec' must expand %f/%F placeholders."
+  (let ((captured nil)
+        (app (opwx-app-create :id "app:vlc" :name "VLC"
+                              :command '("vlc" "--play" "%F")
+                              :source :linux-desktop)))
+    (cl-letf (((symbol-function 'file-remote-p)
+               (lambda (f &optional id)
+                 (if (eq id 'localname) "/srv/clip.mp4" "/ssh:host:")))
+              ((symbol-function 'start-file-process)
+               (lambda (_name _buf prog &rest args)
+                 (setq captured (cons prog args)))))
+      (opwx-tramp-open-remote-exec app '("/ssh:host:/srv/clip.mp4"))
+      (should (equal captured '("vlc" "--play" "/srv/clip.mp4"))))))
+
+(ert-deftest opwx-linux-terminal-exec-argv-variants ()
+  "Regression: Linux terminal wrapper uses correct flags per emulator."
+  (should (equal (opwx-linux-terminal-exec-argv "gnome-terminal" '("ssh" "-t" "host"))
+                 '("gnome-terminal" "--" "ssh" "-t" "host")))
+  (should (equal (opwx-linux-terminal-exec-argv "wezterm" '("ssh" "-t" "host"))
+                 '("wezterm" "start" "--" "ssh" "-t" "host")))
+  (should (equal (opwx-linux-terminal-exec-argv "konsole" '("ssh" "-t" "host"))
+                 '("konsole" "-e" "ssh" "-t" "host"))))
+
+(ert-deftest opwx-backend-remote-terminal-uses-terminal-wrapper ()
+  "Regression: `:builtin-terminal' on TRAMP dir wraps SSH in OS terminal."
+  (let* ((called-cmd nil)
+         (opwx-backend-override :mock)
+         (opwx--backends
+          (list (cons :mock
+                      (list :open-terminal-command (lambda (argv) (setq called-cmd argv)))))))
+    (cl-letf (((symbol-function 'file-remote-p) (lambda (_f &rest _) "/ssh:tim@host:"))
+              ((symbol-function 'opwx-tramp-ssh-command)
+               (lambda (_d) '("ssh" "-t" "tim@host" "cd /srv && exec ${SHELL:-sh} -l"))))
+      (let ((term-app (opwx-app-create :id "builtin:terminal"
+                                       :name "[Open Directory in Terminal]"
+                                       :command '(:builtin-terminal)
+                                       :source :builtin)))
+        (opwx-backend-open-with term-app '("/ssh:tim@host:/srv/app.txt"))
+        (should (equal (car called-cmd) "ssh"))
+        (should (member "tim@host" called-cmd))))))
+
+(ert-deftest opwx-mode-find-file-noselect-end-to-end ()
+  "E2E: `opwx-mode' intercepts `find-file-noselect' and cleans up buffer."
+  (opwx-test-with-temp-dir tmp
+    (let* ((pdf (expand-file-name "book.pdf" tmp))
+           (txt (expand-file-name "note.txt" tmp))
+           (launched nil)
+           (opwx-associations '(("\\.pdf\\'" ("viewer" "%F"))))
+           (opwx-mode-use-opwx-defaults nil)
+           (opwx-confirm-invocation nil)
+           (opwx-backend-override :mock)
+           (opwx--backends
+            (list (cons :mock
+                        (list :open-with-app (lambda (_a fs) (setq launched fs)))))))
+      (with-temp-file pdf (insert "%PDF-1.7"))
+      (with-temp-file txt (insert "plain text"))
+      (unwind-protect
+          (progn
+            (opwx-mode 1)
+            ;; Matching file is intercepted and opened externally
+            (should-error (find-file-noselect pdf))
+            (should (equal launched (list pdf)))
+            (should-not (get-file-buffer pdf))
+            ;; Non-matching file still opens normally in Emacs
+            (let ((buf (find-file-noselect txt)))
+              (unwind-protect
+                  (should (buffer-live-p buf))
+                (kill-buffer buf))))
+        (opwx-mode -1)))))
+
 (provide 'opwx-test)
 ;;; opwx-test.el ends here

@@ -164,6 +164,27 @@ If REMOTE-FILE is specified, sync only that session; otherwise sync all."
 
 ;;; Remote execution & SSH terminal
 
+(defun opwx-tramp--expand-remote-argv (argv local-names)
+  "Expand `%f' / `%F' / `%u' / `%U' placeholders in ARGV using LOCAL-NAMES."
+  (let ((result nil)
+        (used nil)
+        (first (car local-names)))
+    (dolist (tok argv)
+      (cond
+       ((member tok '("%f" "%u"))
+        (setq used t)
+        (when first (push first result)))
+       ((member tok '("%F" "%U"))
+        (setq used t)
+        (dolist (f local-names) (push f result)))
+       ((member tok '("%i" "%c" "%k" "%d" "%D" "%n" "%N" "%v" "%m"))
+        nil)
+       (t (push tok result))))
+    (setq result (nreverse result))
+    (if (or used (null local-names))
+        result
+      (append result local-names))))
+
 (defun opwx-tramp-open-remote-exec (app files)
   "Launch APP directly on the remote host for TRAMP FILES via `start-file-process'."
   (let* ((first (car files))
@@ -171,9 +192,11 @@ If REMOTE-FILE is specified, sync only that session; otherwise sync all."
          (local-names (mapcar (lambda (f)
                                 (or (file-remote-p f 'localname) f))
                               files))
-         (cmd (or (opwx-app-command app) '("xdg-open")))
-         (exe (car cmd))
-         (args (append (cdr cmd) local-names)))
+         (expanded (opwx-tramp--expand-remote-argv
+                    (or (opwx-app-command app) '("xdg-open"))
+                    local-names))
+         (exe (car expanded))
+         (args (cdr expanded)))
     (opwx-log "TRAMP remote-exec in %s: %s %S" default-directory exe args)
     (apply #'start-file-process
            (format "opwx-remote-%s" (file-name-nondirectory exe))

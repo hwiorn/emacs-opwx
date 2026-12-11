@@ -1,106 +1,11 @@
--- Allium Behavioral Contract: emacs-opwx
--- Author: Tim Lee <hwiorn@gmail.com>
--- Date: 2026-12-11
+# emacs-opwx behavioral requirements
+# Author: Tim Lee <hwiorn@gmail.com>
 
-domain emacs_opwx
-
-entity App {
-  id: String
-  name: String
-  command: List<String>
-  path: Optional<String>
-  types: List<String>        -- MIME types, UTIs, extensions (".pdf"), or ".*"
-  source: Enum(macos, linux_desktop, linux_flatpak, linux_appimage, linux_docker, windows, custom, builtin)
-  terminal: Bool
-  desktop_file: Optional<String>
-  bundle_id: Optional<String>
-}
-
-entity Target {
-  paths: List<String>
-  directory: String
-  extensions: List<String>
-  mime_types: List<String>
-  utis: List<String>
-}
-
-entity PersistentState {
-  cache_file: Path           -- discovered OS apps + timestamp + version
-  config_file: Path          -- user defaults + custom apps + docker profiles
-  defaults: Map<TypeKey, AppRef>
-  custom_apps: List<App>
-}
-
-rule TargetResolution {
-  when user invokes any opwx command without explicit file arguments:
-    1. if buffer is dired-mode: use marked files or file at point
-    2. else if buffer-file-name is non-nil: use buffer-file-name
-    3. else if filename at point exists: use filename at point
-    4. else: use default-directory
-}
-
-rule AsyncCacheAndNoFreeze {
-  when opwx initializes or refreshes app discovery:
-    - load cached apps from cache_file immediately if valid
-    - if cache is missing, expired (age > cache_ttl), or refresh requested:
-      run OS discovery asynchronously via non-blocking child process
-    - never block the Emacs UI thread for OS registry/lsregister/flatpak scans
-    - when async discovery completes: persist cache_file and refresh open *opwx-apps* buffer
-}
-
-rule SafeProcessExecution {
-  when launching any external application:
-    - pass executable and arguments as argv list (no shell string interpolation)
-    - detach process so external GUI app survives Emacs exit
-    - on Linux, expand Freedesktop Exec field codes (%f %F %u %U %i %c %k %%) safely
-}
-
-rule HybridDefaultProgram {
-  when user sets a default program for a target file type:
-    - opwx_set_default saves mapping in PersistentState.defaults immediately (works on all OSes)
-    - opwx_open checks PersistentState.defaults first, then falls back to OS default opener
-    - opwx_set_os_default invokes OS-native default assignment asynchronously:
-      * Linux: xdg-mime default <desktop-file> <mime-type>
-      * macOS: duti -s <bundle-id> <uti-or-ext> all (graceful error if duti missing)
-      * Windows: open Windows Default Apps settings / OpenWith UI
-}
-
-rule LinuxEcosystemSupport {
-  on gnu/linux:
-    - parse XDG .desktop files in pure Elisp (no Perl/C helpers)
-    - discover Flatpak exported .desktop entries and launch via flatpak run
-    - discover executable *.AppImage files in configured directories
-    - support Docker app profiles with automatic host directory bind-mount
-}
-
-rule DualCandidateUI {
-  when user invokes opwx_open_with:
-    - default UI uses completing-read with category/group annotations
-    - tabulated-list buffer (*opwx-apps*) provides full interactive context actions:
-      open, set/unset opwx default, set OS default, add custom app, edit app,
-      delete custom app, jump to app path/desktop file, jump to target directory,
-      copy path/command, filter, open dir in terminal/file-manager, async refresh
-}
-
-rule FindFileIntegration {
-  when opwx_mode is enabled:
-    - intercept interactive find-file when target matches configured associations
-      or opwx persistent defaults (when enabled)
-    - launch external app asynchronously and abort opening binary/external file in Emacs
-    - guard against recursion via inhibit-file-name-handlers and never interfere with
-      internal Emacs reads (load, require, byte-compile)
-}
-
-rule TrampRemoteSupport {
-  when target file is a TRAMP remote path (file-remote-p is non-nil):
-    - strategy :local-copy (default): mirror remote file into local temp cache
-      preserving filename and extension, launch local external app, and track
-      remote<->local session for auto/manual sync-back (opwx-tramp-sync-back)
-    - strategy :remote-exec: invoke external command on the remote host via
-      TRAMP process execution without downloading locally
-    - strategy :ask: prompt user to choose :local-copy or :remote-exec
-    - file-type detection on remote paths never invokes local-only OS tools
-      (mdls/file/xdg-mime) on unmounted remote paths; uses extension fallback
-    - opening a remote directory in terminal constructs an SSH command targeting
-      the remote host/port and directory when TRAMP method is SSH-compatible
-}
+default target-resolution: opwx command invoked without explicit files → resolves dired marked files, buffer-file-name, filename at point, or default-directory
+default async-cache: opwx initializes or refreshes OS apps → loads disk cache immediately and runs OS discovery asynchronously without freezing UI
+default safe-process-execution: opwx launches an external application → passes argv list without shell interpolation and detaches process
+default hybrid-default-program: opwx opens or sets a file-type default → checks persistent opwx defaults before OS defaults and runs OS setters asynchronously
+entity LinuxBackend desktop-ecosystem: running on gnu/linux → parses XDG desktop files in pure Elisp and supports Flatpak, AppImage, and Docker profiles
+entity OpwxUI candidate-selection: user invokes opwx-open-with or opwx-apps → provides grouped completing-read and interactive tabulated-list context actions
+entity OpwxMode find-file-interception: opwx-mode enabled and find-file visits matching file → intercepts insert-file-contents with visit non-nil, launches external app, and closes temporary buffer
+entity OpwxTramp remote-opening: target is a TRAMP remote path → supports local-copy with sync-back, remote-exec with placeholder expansion, and OS terminal SSH wrapper
