@@ -150,6 +150,24 @@
       (should (member "image/png" (opwx-app-types app)))
       (should (member ".png" (opwx-app-types app))))))
 
+(ert-deftest opwx-macos-parse-lsregister-modern-separated-claims ()
+  "Test modern macOS lsregister where claim blocks reference bundle by id."
+  (let* ((sample
+          (concat
+           "--------------------------------------------------------------------------------\n"
+           "bundle id:                  Preview (0xf38)\n"
+           "path:                       /System/Applications/Preview.app (0xf38)\n"
+           "name:                       Preview\n"
+           "identifier:                 com.apple.Preview\n"
+           "--------------------------------------------------------------------------------\n"
+           "claim id:                   PDF Document (0x100)\n"
+           "bundle:                     Preview (0xf38)\n"
+           "bindings:                   .pdf, com.adobe.pdf, application/pdf\n"))
+         (apps (opwx-macos-parse-lsregister sample)))
+    (should (= (length apps) 1))
+    (should (member "com.adobe.pdf" (opwx-app-types (car apps))))
+    (should (member ".pdf" (opwx-app-types (car apps))))))
+
 (ert-deftest opwx-macos-build-open-argv-safe-quoting ()
   "Test macOS open argv handles spaces and quotes safely without shell."
   (let ((app (opwx-app-create :id "com.apple.Preview"

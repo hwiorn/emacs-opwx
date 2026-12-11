@@ -55,14 +55,24 @@
     (nreverse result)))
 
 (defun opwx-macos-parse-lsregister (dump-text)
-  "Parse `lsregister -dump' output DUMP-TEXT into a list of `opwx-app' structs."
+  "Parse `lsregister -dump' output DUMP-TEXT into a list of `opwx-app' structs.
+Supports both legacy inline claim blocks and modern macOS separated
+`claim id:' blocks referencing their parent via `bundle:'."
   (let ((blocks (split-string (or dump-text "") "^--------------------------------------------------------------------------------\n" t))
         (by-id (make-hash-table :test #'equal))
+        (by-bundle-ref (make-hash-table :test #'equal))
+        (pending-claims nil)
         (apps nil))
     (dolist (block blocks)
-      (let (path name identifier (types nil))
+      (let (bundle-ref claim-bundle-ref path name identifier (types nil))
         (dolist (line (split-string block "\n" t))
           (cond
+           ((and (null bundle-ref)
+                 (string-match "^[ \t]*bundle id:[ \t]+\\(.+\\)$" line))
+            (setq bundle-ref (string-trim (match-string 1 line))))
+           ((and (null claim-bundle-ref)
+                 (string-match "^[ \t]*bundle:[ \t]+\\(.+\\)$" line))
+            (setq claim-bundle-ref (string-trim (match-string 1 line))))
            ((and (null path)
                  (string-match "^[ \t]*path:[ \t]+\\(.+?\\)\\(?:[ \t]+(0x[0-9a-fA-F]+)\\)?[ \t]*$" line))
             (setq path (string-trim (match-string 1 line))))
@@ -74,25 +84,40 @@
             (setq identifier (string-trim (match-string 1 line))))
            ((string-match "^[ \t]*bindings:[ \t]+\\(.+\\)$" line)
             (setq types (nconc types (opwx-macos--split-bindings (match-string 1 line)))))))
-        (when (and path name
-                   (string-suffix-p ".app" path t)
-                   (not (member identifier opwx-macos-ignored-identifiers)))
+        (cond
+         ;; Bundle block
+         ((and path name
+               (string-suffix-p ".app" path t)
+               (not (member identifier opwx-macos-ignored-identifiers)))
           (let* ((id (or identifier path))
                  (existing (gethash id by-id))
-                 (dedup-types (delete-dups types)))
-            (if existing
-                (setf (opwx-app-types existing)
-                      (delete-dups (append (opwx-app-types existing) dedup-types)))
-              (let ((app (opwx-app-create
-                          :id id
-                          :name name
-                          :command (list path)
-                          :path path
-                          :types dedup-types
-                          :source :macos
-                          :bundle-id identifier)))
-                (puthash id app by-id)
-                (push app apps)))))))
+                 (dedup-types (delete-dups types))
+                 (app (if existing
+                          (progn
+                            (setf (opwx-app-types existing)
+                                  (delete-dups (append (opwx-app-types existing) dedup-types)))
+                            existing)
+                        (let ((created (opwx-app-create
+                                        :id id
+                                        :name name
+                                        :command (list path)
+                                        :path path
+                                        :types dedup-types
+                                        :source :macos
+                                        :bundle-id identifier)))
+                          (puthash id created by-id)
+                          (push created apps)
+                          created))))
+            (when bundle-ref
+              (puthash bundle-ref app by-bundle-ref))))
+         ;; Separated claim block (modern macOS)
+         ((and claim-bundle-ref types)
+          (push (cons claim-bundle-ref types) pending-claims)))))
+    ;; Attach separated claims to their parent bundle apps
+    (dolist (claim pending-claims)
+      (when-let* ((app (gethash (car claim) by-bundle-ref)))
+        (setf (opwx-app-types app)
+              (delete-dups (append (opwx-app-types app) (cdr claim))))))
     (nreverse apps)))
 
 (defun opwx-macos-discover-async (callback)
@@ -112,7 +137,7 @@ Invoke CALLBACK with the resulting list of `opwx-app' structs."
 ;;; File type detection
 
 (defun opwx-macos-file-types (file)
-  "Detect UTI, MIME type, and extension keys for FILE on macOS."
+  "Detect UTI, UTI tree, MIME type, and extension keys for FILE on macOS."
   (let ((keys nil)
         (ext (opwx-file-extension-key file)))
     (when ext (push ext keys))
@@ -123,7 +148,15 @@ Invoke CALLBACK with the resulting list of `opwx-app' structs."
                                   "-name" "kMDItemContentType" "-raw" file)))))
         (when (and (not (string-empty-p uti))
                    (not (equal uti "(null)")))
-          (push (list :uti uti) keys))))
+          (push (list :uti uti) keys)))
+      (let ((tree (with-output-to-string
+                    (call-process "mdls" nil standard-output nil
+                                  "-name" "kMDItemContentTypeTree" file))))
+        (dolist (line (split-string tree "\n" t))
+          (when (string-match "\"\\([^\"]+\\)\"" line)
+            (let ((parent (match-string 1 line)))
+              (unless (member (list :uti parent) keys)
+                (push (list :uti parent) keys)))))))
     (when (and (file-exists-p file) (executable-find "file"))
       (let ((mime (string-trim
                    (with-output-to-string
